@@ -140,7 +140,8 @@ Used by human users interacting with the web portal and reporting services.
 
 ### 5. Ingest Discovered Companies Batch
 - **Endpoint:** `POST /api/v1/masters/companies`
-- **Auth:** Connector API Key required
+- **Auth:** Connector API Key required (`X-Connector-API-Key`)
+- **Pre-Binding Requirement:** The API key MUST be bound to a discovered company. Unbound credentials (`company_id IS NULL`) will return `401 Unauthorized` instructing the connector to complete company discovery first.
 - **Body:**
 ```json
 {
