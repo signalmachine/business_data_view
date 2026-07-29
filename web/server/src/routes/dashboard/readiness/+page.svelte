@@ -54,11 +54,11 @@
 
         <div class="panel">
             <div class="panel-header">
-                <span class="panel-title">OpenAI Responses API</span>
+                <span class="panel-title">Google ADK v2 (Vertex AI)</span>
                 <Badge variant="info">Ready</Badge>
             </div>
-            <p>Model: gpt-4o (Responses API)</p>
-            <p style="font-family: var(--font-mono); margin-top: 0.5rem;">Structured Schema Valid</p>
+            <p>Model: gemini-3.6-flash (Vertex AI)</p>
+            <p style="font-family: var(--font-mono); margin-top: 0.5rem;">ADK v2 Runner Active</p>
         </div>
     </div>
 </div>

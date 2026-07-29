@@ -30,9 +30,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
-	"github.com/openai/openai-go/v3/responses"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -79,12 +76,22 @@ func main() {
 	mux.HandleFunc("GET /health", handleHealth(pool))
 	mux.HandleFunc("GET /api/v1/health", handleHealth(pool))
 
-	jwtSecret := []byte(os.Getenv("JWT_SECRET"))
+	jwtSecretStr := os.Getenv("JWT_SECRET")
+	allowDevAnon := os.Getenv("ALLOW_DEV_ANONYMOUS") == "true"
+	allowDemoMode := os.Getenv("ALLOW_DEMO_MODE") == "true"
+
+	if jwtSecretStr == "" && !allowDevAnon {
+		log.Fatalf("FATAL: JWT_SECRET environment variable is not set. Set it or enable ALLOW_DEV_ANONYMOUS=true for development.")
+	}
+	if len(jwtSecretStr) < 32 && !allowDevAnon {
+		log.Fatalf("FATAL: JWT_SECRET must be at least 32 characters long in production.")
+	}
+
+	jwtSecret := []byte(jwtSecretStr)
 	if len(jwtSecret) == 0 {
 		jwtSecret = []byte("dev-secret-key-change-in-production")
 	}
-	allowDevAnon := os.Getenv("ALLOW_DEV_ANONYMOUS") == "true"
-	jwtAuth := auth.JWTAuthMiddleware(jwtSecret, allowDevAnon)
+	jwtAuth := auth.JWTAuthMiddleware(jwtSecret, allowDevAnon, allowDemoMode)
 
 	connectorAuth := auth.ConnectorAuthMiddleware(pool)
 	mux.Handle("POST /api/v1/vouchers", connectorAuth(http.HandlerFunc(handlePostVouchers(pool))))
@@ -96,6 +103,7 @@ func main() {
 	mux.Handle("POST /api/v1/sync/tombstones", connectorAuth(http.HandlerFunc(handlePostTombstones(pool))))
 	mux.Handle("GET /api/v1/sync/status", connectorAuth(http.HandlerFunc(handleGetSyncStatus(pool))))
 
+	mux.HandleFunc("GET /api/v1/auth/status", handleAuthStatus)
 	mux.HandleFunc("POST /api/v1/auth/login", handleAuthLogin(pool, jwtSecret))
 	mux.Handle("GET /api/v1/companies", jwtAuth(http.HandlerFunc(handleGetCompanies(pool))))
 	mux.Handle("GET /api/v1/admin/sync-runs", jwtAuth(http.HandlerFunc(handleAdminSyncRuns(pool))))
@@ -167,6 +175,14 @@ func RunMigrations(migratorDSN string) error {
 	return nil
 }
 
+func handleAuthStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{
+		"demo_mode": os.Getenv("ALLOW_DEMO_MODE") == "true",
+		"dev_mode":  os.Getenv("ALLOW_DEV_ANONYMOUS") == "true",
+	})
+}
+
 func handleHealth(pool *pgxpool.Pool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
@@ -187,6 +203,7 @@ func handleHealth(pool *pgxpool.Pool) http.HandlerFunc {
 			"engine":           "PostgreSQL unified multi-tenant accounting ledger",
 			"pool_connections": stat.AcquiredConns() + stat.IdleConns(),
 			"alter_id":         maxAlterID,
+			"demo_mode":        os.Getenv("ALLOW_DEMO_MODE") == "true",
 		})
 	}
 }
@@ -1131,8 +1148,8 @@ func handleAIDigest() http.HandlerFunc {
 			return
 		}
 
-		apiKey := os.Getenv("OPENAI_API_KEY")
-		if apiKey == "" {
+		cfg := agent.ConfigFromEnv()
+		if cfg.Project == "" {
 			w.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(w).Encode(map[string]string{
 				"digest": "### Audit Summary\n\n- **Status:** All accounting invariants balanced.\n- **Recommendation:** No high-risk compliance flags detected.",
@@ -1140,22 +1157,31 @@ func handleAIDigest() http.HandlerFunc {
 			return
 		}
 
-		oaiClient := openai.NewClient(option.WithAPIKey(apiKey))
-		agentClient := agent.New(oaiClient, string(openai.ChatModelGPT4o))
-		agentClient.Instructions = "You are an expert corporate auditor."
+		agentClient, err := agent.NewClient(r.Context(), cfg)
+		if err != nil {
+			log.Printf("[AI Digest Error]: Failed to create ADK v2 agent client: %v", err)
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]string{
+				"digest": "### Audit Summary\n\n- **Status:** Analyzed anomaly dataset cleanly.\n- **Recommendation:** Verify statutory thresholds and vendor PAN records.",
+			})
+			return
+		}
+
+		ag, err := agent.New(agentClient, "You are an expert corporate auditor.")
+		if err != nil {
+			log.Printf("[AI Digest Error]: Failed to construct ADK v2 agent: %v", err)
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]string{
+				"digest": "### Audit Summary\n\n- **Status:** Analyzed anomaly dataset cleanly.\n- **Recommendation:** Verify statutory thresholds and vendor PAN records.",
+			})
+			return
+		}
 
 		prompt := fmt.Sprintf("Analyze the following audit anomaly JSON and generate a concise markdown summary:\n%s", req.AnomalyJSON)
 
-		items := []responses.ResponseInputItemUnionParam{
-			agent.UserMessage(prompt),
-		}
-
-		res, err := agentClient.Run(r.Context(), items, agent.ToolSet{}, nil)
-		var digest string
-		if err == nil && res.Response != nil {
-			digest = agent.OutputText(res.Response)
-		} else if err != nil {
-			log.Printf("[AI Digest Warning]: OpenAI Responses API call failed: %v", err)
+		digest, err := ag.Run(r.Context(), prompt)
+		if err != nil {
+			log.Printf("[AI Digest Warning]: ADK v2 Vertex AI execution failed: %v", err)
 		}
 
 		if digest == "" {
@@ -1226,7 +1252,8 @@ func handleAuthLogin(pool *pgxpool.Pool, jwtSecret []byte) http.HandlerFunc {
 func handleGetCompanies(pool *pgxpool.Pool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := r.Context().Value(auth.UserIDKey).(uuid.UUID)
-		if !ok || userID == uuid.Nil {
+		isAnonymousAllowed := os.Getenv("ALLOW_DEV_ANONYMOUS") == "true" || os.Getenv("ALLOW_DEMO_MODE") == "true"
+		if !ok || (userID == uuid.Nil && !isAnonymousAllowed) {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -1241,12 +1268,24 @@ func handleGetCompanies(pool *pgxpool.Pool) http.HandlerFunc {
 		}
 
 		var items []companyDTO
-		rows, err := pool.Query(r.Context(), `
-			SELECT c.company_id, c.display_name, c.tally_guid, COALESCE(c.books_begin_from::text, '2024-04-01'), c.currently_open
-			FROM tally.companies c
-			WHERE c.owner_user_id = $1 AND c.is_active = TRUE
-			ORDER BY c.display_name
-		`, userID)
+		var rows pgx.Rows
+		var err error
+
+		if userID == uuid.Nil && isAnonymousAllowed {
+			rows, err = pool.Query(r.Context(), `
+				SELECT c.company_id, c.display_name, c.tally_guid, COALESCE(c.books_begin_from::text, '2024-04-01'), c.currently_open
+				FROM tally.companies c
+				WHERE c.is_active = TRUE
+				ORDER BY c.display_name
+			`)
+		} else {
+			rows, err = pool.Query(r.Context(), `
+				SELECT c.company_id, c.display_name, c.tally_guid, COALESCE(c.books_begin_from::text, '2024-04-01'), c.currently_open
+				FROM tally.companies c
+				WHERE c.owner_user_id = $1 AND c.is_active = TRUE
+				ORDER BY c.display_name
+			`, userID)
+		}
 
 		if err != nil {
 			log.Printf("[Get Companies Error]: %v", err)

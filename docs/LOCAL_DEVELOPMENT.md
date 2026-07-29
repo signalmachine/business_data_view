@@ -120,3 +120,20 @@ For test architecture details, see:
 - [Live Tally Sync Testing Guide](file:///d:/TALLY_PROJECTS/business_data_view/docs/testing/LIVE_SYNC_TESTING.md)
 - [Testing Architecture & Reference Guide](file:///d:/TALLY_PROJECTS/business_data_view/docs/testing/README.md)
 
+---
+
+## 4. GCP Cloud Run Production Deployment Configuration
+
+### 4.1 Cloud Run Environment Variables & VPC Connection DSN
+When deploying `server.exe` (`/finance_server`) to **GCP Cloud Run** connecting to a VM-hosted PostgreSQL instance over GCP internal VPC networking:
+
+- `DATABASE_URL`: Passed via GCP Secret Manager using internal VPC DSN:
+  ```text
+  postgres://app_user:app_pass@10.128.0.5:5432/finance_platform?sslmode=disable
+  ```
+- `JWT_SECRET`: Must be set to a cryptographically random key of at least 32 characters in production.
+- `ALLOW_DEMO_MODE`: Set to `true` for public showcase mode (read-only enforcement for unauthenticated demo visitors).
+- `ALLOW_DEV_ANONYMOUS`: Must be `false` (or omitted) in production.
+- `PORT`: Set automatically by Cloud Run (default: `8080`).
+
+

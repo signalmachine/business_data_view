@@ -45,7 +45,7 @@
 - **Multi-Source Financial Data Integration:** Ingests vouchers from Stripe, Shopify, and Automated Bank Feeds alongside live Tally Prime books.
 - **Multi-Tenant Row-Level Security (RLS):** Isolated tenant access enforced at the database layer using owner user UUIDs.
 - **Statutory Financial Reports:** Renders dynamic Trial Balance, Profit & Loss (P&L), and Balance Sheet statements.
-- **Compliance Anomaly Engine & AI Digest:** Detects GST mismatches, TDS missing PAN violations, and cash statutory threshold violations, with LLM audit digests via OpenAI Responses API.
+- **Compliance Anomaly Engine & AI Digest:** Detects GST mismatches, TDS missing PAN violations, and cash statutory threshold violations, with LLM audit digests via Google Go ADK v2 (Vertex AI Gemini).
 - **Modern Svelte 5 Web Applications:** SvelteKit static SPA embedded directly into `server.exe` and local Vite SPA embedded in `tally_connector.exe`.
 
 ---
@@ -67,7 +67,7 @@ business_data_view/
 │   ├── repl/                      # Interactive CLI REPL shell (repl.exe)
 │   └── admin/                     # Admin CLI account bootstrapping tool (admin.exe)
 ├── internal/
-│   ├── agent/                     # OpenAI Go SDK AI agent runtime (structured output, tool dispatch, streaming)
+│   ├── agent/                     # Google Go ADK v2 AI agent runtime (Vertex AI Gemini, LLM model, runner, function tools)
 │   ├── auth/                      # Connector API key & JWT auth middleware
 │   ├── config/                    # Application environment variable configuration loader
 │   ├── multisource/               # Synthetic voucher builders (Stripe, Shopify, Bank Feed)
@@ -86,7 +86,6 @@ business_data_view/
 │   ├── server/                    # Server Reporting Portal (SvelteKit static SPA embedded in server.exe)
 │   └── connector/                 # Desktop Connector Control Panel (Vite SPA embedded in tally_connector.exe)
 ├── examples/                      # Architecture & integration helper examples
-│   └── openai_sdk_helper/         # OpenAI Go SDK helper documentation & agent examples
 ├── scripts/                       # Operational, verification, & database diagnostic scripts
 │   ├── check_db_queries.go        # Database table counts & views diagnostic script
 │   ├── check_ledger_guids.go      # Ledger GUID matching & mapping verification script
@@ -152,8 +151,10 @@ go run ./cmd/tally_connector -tally-url http://localhost:9000 -cloud-url http://
 | `MIGRATION_DATABASE_URL` | `server` | `postgres://migrator:migrator_pass@localhost:5432/finance_platform?sslmode=disable` |
 | `TEST_DATABASE_URL` | `go test` (integration) | `postgres://app_user:app_pass@localhost:5432/finance_platform_test?sslmode=disable` |
 | `PORT` | `server` | `8080` (Cloud Core API listener port) |
-| `JWT_SECRET` | `server` | Secret key for JWT auth token signatures |
-| `OPENAI_API_KEY` | `server` | OpenAI API Key for AI compliance digests (`internal/agent`) |
+| `JWT_SECRET` | `server` | Secret key for JWT auth token signatures (must be ≥ 32 characters in production) |
+| `GOOGLE_CLOUD_PROJECT` | `server` | GCP Project ID for Vertex AI authentication (`internal/agent`) |
+| `GOOGLE_CLOUD_LOCATION` | `server` | GCP Region location for Vertex AI (e.g., `us-central1`) |
+| `GEMINI_MODEL` | `server` | Gemini model identifier (default: `gemini-3.6-flash`) |
 | `CLOUD_URL` | `tally_connector` | `http://localhost:8080` (Target Cloud Core API server URL) |
 | `TALLY_URL` | `tally_connector` | `http://localhost:9000` (Local Tally Prime XML/HTTP interface) |
 | `CONNECTOR_API_KEY` | `tally_connector` | 64-character hex key matching `connector_credentials` table |

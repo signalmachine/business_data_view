@@ -2,11 +2,9 @@
     import { appState } from '$lib/stores.svelte';
     import { api } from '$lib/api';
     import type { LedgerItem } from '$lib/types';
-    import Table from '$lib/components/Table.svelte';
-    import Input from '$lib/components/Input.svelte';
-    import Badge from '$lib/components/Badge.svelte';
+    import DataGrid, { type Column } from '$lib/components/DataGrid.svelte';
+    import EmptyState from '$lib/components/EmptyState.svelte';
 
-    let search = $state('');
     let ledgers = $state<LedgerItem[]>([]);
     let loading = $state(false);
     let error = $state<string | null>(null);
@@ -24,71 +22,80 @@
                 }
             })
             .catch(err => {
-                error = err instanceof Error ? err.message : 'Failed to load ledgers';
+                error = err instanceof Error ? err.message : 'Failed to load ledgers register';
             })
             .finally(() => {
                 loading = false;
             });
     });
 
-    let filtered = $derived(
-        ledgers.filter(l => l.name.toLowerCase().includes(search.toLowerCase()) || l.parent?.toLowerCase().includes(search.toLowerCase()))
-    );
+    const columns: Column<LedgerItem>[] = [
+        { key: 'name', label: 'Ledger Name', sortable: true },
+        { key: 'parent', label: 'Parent Group', sortable: true },
+        {
+            key: 'pan',
+            label: 'PAN Number',
+            sortable: true,
+            format: (val) => val || 'MISSING'
+        },
+        {
+            key: 'opening_balance',
+            label: 'Opening Balance (₹)',
+            sortable: true,
+            align: 'right',
+            format: (val) => `₹ ${Number(val || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
+        },
+        {
+            key: 'closing_balance',
+            label: 'Closing Balance (₹)',
+            sortable: true,
+            align: 'right',
+            format: (val) => `₹ ${Number(val || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
+        }
+    ];
 </script>
 
 <div class="page-container">
-    <div class="page-header flex-between">
-        <div>
-            <h1 class="page-title">Ledger Register Explorer</h1>
-            <p class="page-subtitle">Master account books for {appState.activeCompany?.company_name || 'Active Company'}</p>
-        </div>
-        <div style="width: 280px;">
-            <Input placeholder="Search ledgers..." bind:value={search} />
-        </div>
+    <div class="page-header">
+        <h1 class="page-title">Ledger Register Explorer</h1>
+        <p class="page-subtitle">Master account books and balances for {appState.activeCompany?.company_name || 'Active Company'}</p>
     </div>
 
-    {#if error}
-        <div class="panel" style="background-color: rgba(239, 68, 68, 0.1); border: 1px solid var(--error); color: var(--error); padding: 1rem; margin-bottom: 1rem; border-radius: 0.5rem;">
-            <strong>Error Loading Ledgers:</strong> {error}
-        </div>
-    {/if}
+    {#if !appState.activeCompany}
+        <EmptyState
+            variant="company"
+            title="No Active Company Selected"
+            subtitle="Select a company from the top header to explore party ledgers and account master registers."
+        />
+    {:else}
+        {#if error}
+            <div class="panel error-panel">
+                <strong>Error Loading Ledgers:</strong> {error}
+            </div>
+        {/if}
 
-    <Table>
-        {#snippet head()}
-            <tr>
-                <th>Ledger Name</th>
-                <th>Parent Group</th>
-                <th>PAN Number</th>
-                <th class="num-col">Opening Balance</th>
-                <th class="num-col">Closing Balance</th>
-            </tr>
-        {/snippet}
-        {#snippet body()}
-            {#if loading}
-                <tr>
-                    <td colspan="5" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">Loading ledgers list...</td>
-                </tr>
-            {:else if filtered.length === 0}
-                <tr>
-                    <td colspan="5" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">No master ledgers found for active company.</td>
-                </tr>
-            {:else}
-                {#each filtered as ledger}
-                    <tr>
-                        <td class="font-semibold">{ledger.name}</td>
-                        <td>{ledger.parent}</td>
-                        <td class="font-mono">{ledger.pan || 'MISSING'}</td>
-                        <td class="num-col">₹ {Number(ledger.opening_balance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                        <td class="num-col font-semibold">₹ {Number(ledger.closing_balance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                    </tr>
-                {/each}
-            {/if}
-        {/snippet}
-    </Table>
+        <DataGrid
+            columns={columns}
+            items={ledgers}
+            loading={loading}
+            searchPlaceholder="Search ledgers by name, parent group, or PAN..."
+            exportFilename={`ledgers_${appState.activeCompany?.company_name || 'export'}`}
+            emptyTitle="No Master Ledgers Found"
+            emptySubtitle="No master ledger accounts found for active company."
+        />
+    {/if}
 </div>
 
 <style>
-    .flex-between { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1.5rem; }
-    .page-title { font-size: 1.5rem; font-weight: 700; }
-    .page-subtitle { color: var(--text-muted); }
+    .page-header { margin-bottom: 1.5rem; }
+    .page-title { font-size: 1.5rem; font-weight: 700; color: var(--text-main); }
+    .page-subtitle { color: var(--text-muted); font-size: 0.875rem; }
+    .error-panel {
+        background-color: var(--error-bg);
+        border: 1px solid var(--error);
+        color: var(--error);
+        padding: 1rem;
+        border-radius: var(--radius-md);
+        margin-bottom: 1.5rem;
+    }
 </style>

@@ -121,7 +121,7 @@ business_data_view/
 
 ## 5. Implementation Specifications & Documentation
 
-- **[01_server_reporting_portal_spec.md](file:///d:/TALLY_PROJECTS/business_data_view/docs/web_ui/01_server_reporting_portal_spec.md):** Detailed UI component hierarchy, top navigation categories, contextual left sidebar mappings, Svelte 5 state stores, high-density financial tables, and OpenAI Responses API digest interface.
+- **[01_server_reporting_portal_spec.md](file:///d:/TALLY_PROJECTS/business_data_view/docs/web_ui/01_server_reporting_portal_spec.md):** Detailed UI component hierarchy, top navigation categories, contextual left sidebar mappings, Svelte 5 state stores, high-density financial tables, and Google Go ADK v2 digest interface.
 - **[02_connector_control_panel_spec.md](file:///d:/TALLY_PROJECTS/business_data_view/docs/web_ui/02_connector_control_panel_spec.md):** Specification for local Tally connection health checks (`localhost:9000`), local credentials editor, live SSE sync log streamer, and manual execution triggers using the master design system.
 - **[03_web_ui_implementation_summary.md](file:///d:/TALLY_PROJECTS/business_data_view/docs/web_ui/03_web_ui_implementation_summary.md):** Finalized technical implementation document detailing Svelte 5 rune state management, static SPA adapter build pipeline, Go embed subpackage architecture, API contracts, and operational verification commands.
 

@@ -1,31 +1,47 @@
 package agent
 
-import "github.com/openai/openai-go/v3"
+import (
+	"context"
+	"fmt"
 
-// Client wraps the OpenAI client with the defaults an agent run needs.
-// Plain struct — construct as many as you need for different agents
-// with different models, instructions, or iteration budgets.
+	"google.golang.org/adk/v2/model"
+	"google.golang.org/adk/v2/model/gemini"
+	"google.golang.org/genai"
+)
+
+// Client manages connection and interaction with Vertex AI Gemini model via ADK v2.
 type Client struct {
-	OAI   openai.Client
-	Model string
-
-	// Instructions is the system/developer prompt sent with every call.
-	Instructions string
-
-	// MaxToolIterations caps how many request/dispatch cycles a single
-	// Run/RunChained/RunStreaming call can take before giving up.
-	// Zero or negative means "use the default" (8).
-	MaxToolIterations int
+	model model.LLM
+	cfg   Config
 }
 
-// New creates a new Client wrapper.
-func New(oai openai.Client, model string) *Client {
-	return &Client{OAI: oai, Model: model, MaxToolIterations: 8}
-}
-
-func (c *Client) maxIterations() int {
-	if c.MaxToolIterations <= 0 {
-		return 8
+// NewClient initializes a new ADK v2 Client for Vertex AI.
+func NewClient(ctx context.Context, cfg Config) (*Client, error) {
+	if cfg.Project == "" || cfg.Location == "" {
+		return nil, fmt.Errorf("agent: missing GOOGLE_CLOUD_PROJECT or GOOGLE_CLOUD_LOCATION")
 	}
-	return c.MaxToolIterations
+
+	m, err := gemini.NewModel(ctx, cfg.Model, &genai.ClientConfig{
+		Backend:  genai.BackendVertexAI,
+		Project:  cfg.Project,
+		Location: cfg.Location,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("agent: failed to initialize Vertex AI Gemini model: %w", err)
+	}
+
+	return &Client{
+		model: m,
+		cfg:   cfg,
+	}, nil
+}
+
+// Model returns the underlying model.LLM interface instance.
+func (c *Client) Model() model.LLM {
+	return c.model
+}
+
+// Config returns the Client's Config struct.
+func (c *Client) Config() Config {
+	return c.cfg
 }

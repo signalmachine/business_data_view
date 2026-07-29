@@ -52,10 +52,16 @@ Both applications enforce a uniform enterprise UI design system:
 - `/reports/vouchers`: Transaction voucher browser.
 - `/audit/anomalies`: Severity-coded tax & compliance risk feed.
 - `/audit/statutory`: GSTR-1/3B & Form 26Q/27Q TDS audit.
-- `/audit/ai-digest`: Interactive OpenAI Responses API AI audit digest viewer.
+- `/audit/ai-digest`: Interactive Google Go ADK v2 (Vertex AI Gemini) AI audit digest viewer.
 - `/admin/companies`: Multi-tenant company access control.
 - `/admin/sync-runs`: Historical sync run audit logs.
 - `/admin/system-logs`: Backend event viewer.
+
+### 3.3 Enterprise SaaS UI Enhancements (`src/lib/components/`)
+- **[Chart.svelte](file:///d:/TALLY_PROJECTS/business_data_view/web/server/src/lib/components/Chart.svelte):** Pure SVG visualizer supporting Area/Line charts (Monthly turnover vs. expenses), Donut charts (Asset/liability composition), and Bar charts (Net cash flow movement).
+- **[DataGrid.svelte](file:///d:/TALLY_PROJECTS/business_data_view/web/server/src/lib/components/DataGrid.svelte):** Generic typed Svelte 5 enterprise grid with global searching, multi-column interactive sorting (`▲`/`▼`), pagination (10, 25, 50, 100 rows per page), and multi-format exports (CSV, Excel `.xls`, and Print/PDF).
+- **[CommandPalette.svelte](file:///d:/TALLY_PROJECTS/business_data_view/web/server/src/lib/components/CommandPalette.svelte):** Keyboard-navigable dialog (`Ctrl+K` / `Cmd+K`) indexing navigation routes, ledgers, vouchers, anomaly audits, and administrative actions.
+- **[EmptyState.svelte](file:///d:/TALLY_PROJECTS/business_data_view/web/server/src/lib/components/EmptyState.svelte):** Guided onboarding component with custom vector graphics and primary call-to-action (CTA) buttons.
 
 ---
 

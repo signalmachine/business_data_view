@@ -117,7 +117,7 @@ The rebuild is structured into 8 logical phases, designed to establish the data 
 
 ### Phase 6: Cloud Web App & Svelte UI ([06_cloud_reporting_app_and_svelte.md](06_cloud_reporting_app_and_svelte.md))
 * **Goal:** Build the multi-user web portal with JWT-based human auth, a Svelte frontend, and AI-driven reporting utilities.
-* **Deliverables:** Svelte dashboard, API routes for frontend data fetching (`/api/v1/reports/trial-balance`, `/api/v1/reports/pnl`, `/api/v1/reports/balance_sheet`), user session managers bound to `tally.company_access` permission rules, and OpenAI Responses API endpoint bindings.
+* **Deliverables:** Svelte dashboard, API routes for frontend data fetching (`/api/v1/reports/trial-balance`, `/api/v1/reports/pnl`, `/api/v1/reports/balance_sheet`), user session managers bound to `tally.company_access` permission rules, and Google Go ADK v2 (Vertex AI Gemini) endpoint bindings.
 
 ### Phase 7: Migration & Production Deployment Guide ([07_migration_and_deployment_guide.md](07_migration_and_deployment_guide.md))
 * **Goal:** Establish production deployment blueprints, automated PostgreSQL migration runners, database performance tuning, and Windows desktop service installation guidelines.

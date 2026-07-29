@@ -83,11 +83,8 @@ The testing strategy follows a tiered architecture to ensure financial data inte
 ### 7. `internal/config` (Environment Configuration Loader)
 * [config_test.go](file:///d:/TALLY_PROJECTS/business_data_view/internal/config/config_test.go): `TestLoadEnv` tests custom `.env` file parsing, string quotation handling, missing file behavior, and pre-existing environment variable precedence overrides.
 
-### 8. `internal/agent` (OpenAI Responses API Agent Tooling)
-* [agent_test.go](file:///d:/TALLY_PROJECTS/business_data_view/internal/agent/agent_test.go): `TestSchemaFor` tests JSON schema generation (`SchemaFor`) under OpenAI strict mode (`additionalProperties: false`, required fields), `TestNewToolSet` tests tool registration, lookup, and duplicate tool panic enforcement.
-
-### 9. `examples/openai_sdk_helper/agent` (OpenAI Responses SDK Helper Reference)
-* [agent_test.go](file:///d:/TALLY_PROJECTS/business_data_view/examples/openai_sdk_helper/agent/agent_test.go): Comprehensive test suite verifying strict JSON schema generation across nested structs, array item schemas, type-array nullability (`[type, null]`), API response status checking (`checkStatus`), output text extraction (`OutputText`), tool parameter ordering, duplicate panic enforcement, and `DisableStrict` tool parameter overrides.
+### 8. `internal/agent` (Google Go ADK v2 Agent Runtime)
+* [agent_test.go](file:///d:/TALLY_PROJECTS/business_data_view/internal/agent/agent_test.go): `TestConfigFromEnv` verifies Vertex AI environment variable parsing, `TestNewClient_MissingConfigError` tests GCP project/location validation, `TestFunctionTool` verifies ADK v2 function tool construction with `agent.Context`, and `TestParseStructuredResponse` verifies JSON response parsing into domain structs.
 
 ### 10. `cmd/server` (Cloud Core API & E2E Pipeline)
 * [server_test.go](file:///d:/TALLY_PROJECTS/business_data_view/cmd/server/server_test.go): Unit tests for HTTP request 401 Unauthorized, 400 Bad Request JSON payload validation, `TestHandleAIDigest_InvalidJSONPayload`, and AI digest fallback handler.

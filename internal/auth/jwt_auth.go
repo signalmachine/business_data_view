@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -11,16 +12,22 @@ import (
 	"github.com/google/uuid"
 )
 
-const UserIDKey contextKey = "user_id"
+const (
+	UserIDKey contextKey = "user_id"
+	IsDemoKey contextKey = "is_demo"
+)
 
 type Claims struct {
 	UserID uuid.UUID `json:"user_id"`
 	jwt.RegisteredClaims
 }
 
-func JWTAuthMiddleware(jwtSecret []byte, allowDevAnonymous bool) func(http.Handler) http.Handler {
+func JWTAuthMiddleware(jwtSecret []byte, allowDevAnonymous bool, allowDemoMode bool) func(http.Handler) http.Handler {
 	if allowDevAnonymous {
 		fmt.Println("WARNING: ALLOW_DEV_ANONYMOUS=true — all JWT authentication is bypassed. NEVER use in production.")
+	}
+	if allowDemoMode {
+		fmt.Println("[SECURITY WARNING]: Server starting in DEMO MODE (ALLOW_DEMO_MODE=true). Unauthenticated visitors can view real active company reports in READ-ONLY mode.")
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -29,6 +36,21 @@ func JWTAuthMiddleware(jwtSecret []byte, allowDevAnonymous bool) func(http.Handl
 				if allowDevAnonymous {
 					ctx := context.WithValue(r.Context(), UserIDKey, uuid.Nil)
 					next.ServeHTTP(w, r.WithContext(ctx))
+					return
+				}
+				if allowDemoMode {
+					if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+						ctx := context.WithValue(r.Context(), UserIDKey, uuid.Nil)
+						ctx = context.WithValue(ctx, IsDemoKey, true)
+						next.ServeHTTP(w, r.WithContext(ctx))
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusForbidden)
+					json.NewEncoder(w).Encode(map[string]string{
+						"error":   "demo_read_only",
+						"message": "Demo mode is read-only. Please log in to perform write operations.",
+					})
 					return
 				}
 				http.Error(w, "Unauthorized: missing token", http.StatusUnauthorized)

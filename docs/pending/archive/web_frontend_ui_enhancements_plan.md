@@ -1,5 +1,11 @@
 # Technical & Design Specification: Cloud Web Frontend UI Enhancements (`web/server`)
 
+> [!NOTE]
+> **Status:** `COMPLETED`  
+> **Completed Date:** `2026-07-29`  
+> **Implementation Artifact:** [implementation_plan.md](file:///C:/Users/vinod/.gemini/antigravity-ide/brain/c7ca67c8-14e6-4726-8a49-3ecce8625051/implementation_plan.md)  
+> **Walkthrough:** [walkthrough.md](file:///C:/Users/vinod/.gemini/antigravity-ide/brain/c7ca67c8-14e6-4726-8a49-3ecce8625051/walkthrough.md)
+
 This document provides a comprehensive design and technical specification for transforming the **Business Data View** Cloud Web Portal (`web/server/`) into a **state-of-the-art enterprise financial SaaS interface** designed for business customers, C-suite executives, financial analysts, and auditors.
 
 ---
@@ -41,6 +47,9 @@ Add new design system tokens to `src/app.css` for modern surface glassmorphism a
     --shadow-card: 0 4px 20px -2px rgba(0, 0, 0, 0.05);
     --shadow-card-hover: 0 8px 30px -4px rgba(79, 70, 229, 0.12);
     --focus-ring: 0 0 0 3px rgba(79, 70, 229, 0.25);
+
+    /* Live Read-Only Demo Mode Banner Tokens */
+    --bg-demo-banner: linear-gradient(90deg, #2563eb 0%, #1d4ed8 100%);
 }
 ```
 
@@ -102,7 +111,7 @@ Replace plain text empty state notices with rich visual components containing:
 - Direct Call-to-Action (CTA) primary buttons:
   - *"Select Company Context"*
   - *"Launch Tally Connector"*
-  - *"Generate Sample Demo Data"*
+  - *"Explore Live Demo Mode"*
 
 ---
 
@@ -115,7 +124,7 @@ Transform the search modal into a full-featured keyboard-navigable Command Palet
   - 📂 **Navigation:** Jump to Trial Balance, P&L, Balance Sheet, Sync Health.
   - 👤 **Ledgers:** Instant jump to specific Ledger Account analysis.
   - 🧾 **Vouchers:** Search by Voucher Number or Party Name.
-  - ⚙️ **Actions:** "Switch Company Context", "Export Statement", "Toggle Theme".
+  - ⚙️ **Actions:** "Switch Company Context", "Log In / Authenticate Session", "Export Statement", "Toggle Theme".
 
 ---
 

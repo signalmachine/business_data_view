@@ -366,4 +366,20 @@ func TestHandleGetVouchers_InvalidCompanyID(t *testing.T) {
 	}
 }
 
+func TestHandleAuthStatus_DemoMode(t *testing.T) {
+	t.Setenv("ALLOW_DEMO_MODE", "true")
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/status", nil)
+	rec := httptest.NewRecorder()
+
+	handleAuthStatus(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("expected 200 OK for auth status, got %d", rec.Code)
+	}
+	if !bytes.Contains(rec.Body.Bytes(), []byte(`"demo_mode":true`)) {
+		t.Errorf("expected response to contain demo_mode:true, got %s", rec.Body.String())
+	}
+}
+
 

@@ -1,21 +1,24 @@
-# Stage 1: Build static Go binary
-FROM golang:1.23-alpine AS builder
-WORKDIR /app
+# Stage 1: Build SvelteKit SPA dist
+FROM node:20-alpine AS frontend-builder
+WORKDIR /app/web/server
+COPY web/server/package*.json ./
+RUN npm ci
+COPY web/server ./
+RUN npm run build
 
+# Stage 2: Build Go binary with embedded frontend dist
+FROM golang:1.23-alpine AS backend-builder
+WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
-
 COPY . .
+COPY --from=frontend-builder /app/web/server/dist ./web/server/dist
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s" -o /finance_server ./cmd/server/main.go
 
-# Stage 2: Minimal runtime image
+# Stage 3: Minimal runtime container
 FROM alpine:3.20
 RUN apk add --no-cache ca-certificates tzdata
-
 WORKDIR /app
-COPY --from=builder /finance_server .
-COPY migrations ./migrations
-COPY web/public ./web/public
-
+COPY --from=backend-builder /finance_server .
 EXPOSE 8080
 CMD ["./finance_server"]

@@ -82,9 +82,10 @@ export const api = {
             request<{ status: string; token: string; user_id: string }>('/v1/auth/login', {
                 method: 'POST',
                 body: JSON.stringify({ email, password })
-            })
+            }),
+        status: () => request<{ demo_mode: boolean; dev_mode: boolean }>('/v1/auth/status')
     },
-    health: () => request<{ status: string; pool_connections?: number; alter_id?: number }>('/v1/health'),
+    health: () => request<{ status: string; pool_connections?: number; alter_id?: number; demo_mode?: boolean }>('/v1/health'),
     companies: {
         list: () => request<{ data: Company[] }>('/v1/companies')
     },

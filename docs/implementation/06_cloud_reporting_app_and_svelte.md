@@ -1,6 +1,6 @@
 # Phase 6: Cloud Web App & Svelte UI
 
-This phase transitions the system into a multi-user, multi-tenant cloud portal. We replace the development REPL with a Svelte-based interactive web frontend, implement JWT-based user authentication, and bind the OpenAI Responses API to build intelligent accounting analysis summaries.
+This phase transitions the system into a multi-user, multi-tenant cloud portal. We replace the development REPL with a Svelte-based interactive web frontend, implement JWT-based user authentication, and bind Google Go ADK v2 (Vertex AI Gemini) to build intelligent accounting analysis summaries.
 
 ---
 
@@ -108,51 +108,64 @@ The frontend is built using **SvelteKit** or a simple Vite + Svelte setup, conne
 
 ---
 
-## 4. AI Agent Integration: OpenAI Responses API
+## 4. AI Agent Integration: Google Go ADK v2 (Vertex AI Gemini)
 
-We bind the **OpenAI Responses API** (`github.com/openai/openai-go`) to generate plain-text descriptions of financial health or anomalies.
+We bind **Google Go ADK v2** (`google.golang.org/adk/v2`) and **Google GenAI SDK** (`google.golang.org/genai`) to generate plain-text descriptions of financial health or anomalies.
 
 ```go
-package ai
+package agent
 
 import (
 	"context"
 	"fmt"
+	"strings"
 
-	"github.com/openai/openai-go"
-	"github.com/openai/openai-go/option"
+	"google.golang.org/adk/v2/agent"
+	"google.golang.org/adk/v2/agent/llmagent"
+	"google.golang.org/adk/v2/model/gemini"
+	"google.golang.org/adk/v2/runner"
+	"google.golang.org/genai"
 )
 
-type Generator struct {
-	client *openai.Client
+type Client struct {
+	model model.LLM
+	cfg   Config
 }
 
-func NewGenerator(apiKey string) *Generator {
-	return &Generator{
-		client: openai.NewClient(option.WithAPIKey(apiKey)),
-	}
-}
-
-// GenerateDigest takes PostgreSQL anomaly logs and asks OpenAI to summarize them using the Responses API.
-func (g *Generator) GenerateDigest(ctx context.Context, anomalyJSON string) (string, error) {
-	prompt := fmt.Sprintf(`
-Analyze the following JSON representing transaction anomalies flagged by our system:
-%s
-
-Provide a professional, bulleted summary of key audit risks. 
-Format as clean markdown. For each anomaly, provide recommendations.
-`, anomalyJSON)
-
-	// Calls the official OpenAI SDK Responses API (not the legacy Chat Completions API)
-	response, err := g.client.Responses.New(ctx, openai.ResponseNewParams{
-		Model:        openai.ChatModelGPT4o,
-		Instructions: "You are an expert corporate auditor.",
-		Input: []openai.ResponseInputParamUnion{
-			openai.ResponseInputText(prompt),
-		},
+func NewClient(ctx context.Context, cfg Config) (*Client, error) {
+	m, err := gemini.NewModel(ctx, cfg.Model, &genai.ClientConfig{
+		Backend:  genai.BackendVertexAI,
+		Project:  cfg.Project,
+		Location: cfg.Location,
 	})
 	if err != nil {
-		return "", err
+		return nil, fmt.Errorf("agent: failed to initialize Vertex AI Gemini model: %w", err)
+	}
+	return &Client{model: m, cfg: cfg}, nil
+}
+
+// Run takes PostgreSQL anomaly logs and asks ADK v2 Gemini agent to summarize them.
+func (a *Agent) Run(ctx context.Context, prompt string) (string, error) {
+	userMsg := &genai.Content{
+		Role: "user",
+		Parts: []*genai.Part{{Text: prompt}},
+	}
+	var buf strings.Builder
+	for ev, err := range a.adkRunner.Run(ctx, "user-default", "session-default", userMsg, agent.RunConfig{}) {
+		if err != nil {
+			return "", fmt.Errorf("agent: runner execution failed: %w", err)
+		}
+		if ev != nil && ev.Content != nil {
+			for _, part := range ev.Content.Parts {
+				if part.Text != "" {
+					buf.WriteString(part.Text)
+				}
+			}
+		}
+	}
+	return strings.TrimSpace(buf.String()), nil
+}
+```
 	}
 
 	var digest string

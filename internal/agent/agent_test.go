@@ -1,106 +1,84 @@
-package agent_test
+package agent
 
 import (
 	"context"
-	"encoding/json"
+	"os"
 	"testing"
 
-	"business_data_view/internal/agent"
+	"google.golang.org/adk/v2/agent"
 )
 
-type TestSchema struct {
-	Title   string   `json:"title"`
-	Score   float64  `json:"score"`
-	TagList []string `json:"tag_list"`
-}
-
-func TestSchemaFor(t *testing.T) {
-	schema := agent.SchemaFor[TestSchema]()
-	if schema["type"] != "object" {
-		t.Errorf("expected object schema type, got %v", schema["type"])
-	}
-	if schema["additionalProperties"] != false {
-		t.Errorf("expected additionalProperties false under strict mode")
-	}
-	req, ok := schema["required"].([]string)
-	if !ok || len(req) != 3 {
-		t.Errorf("expected 3 required fields in sorted order, got %v", req)
-	}
-}
-
-func TestNewToolSet(t *testing.T) {
-	tool1 := agent.Tool{Name: "tool1", Description: "first tool"}
-	tool2 := agent.Tool{Name: "tool2", Description: "second tool"}
-
-	ts := agent.NewToolSet(tool1, tool2)
-	lookup, ok := ts.Lookup("tool1")
-	if !ok || lookup.Name != "tool1" {
-		t.Errorf("failed to lookup registered tool")
-	}
-
+func TestConfigFromEnv(t *testing.T) {
+	os.Setenv("GOOGLE_CLOUD_PROJECT", "test-project-123")
+	os.Setenv("GOOGLE_CLOUD_LOCATION", "us-central1")
+	os.Setenv("GEMINI_MODEL", "gemini-3.6-flash")
 	defer func() {
-		if r := recover(); r == nil {
-			t.Errorf("expected panic on duplicate tool registration")
-		}
+		os.Unsetenv("GOOGLE_CLOUD_PROJECT")
+		os.Unsetenv("GOOGLE_CLOUD_LOCATION")
+		os.Unsetenv("GEMINI_MODEL")
 	}()
-	_ = agent.NewToolSet(tool1, tool1)
+
+	cfg := ConfigFromEnv()
+	if cfg.Project != "test-project-123" {
+		t.Errorf("expected Project test-project-123, got %s", cfg.Project)
+	}
+	if cfg.Location != "us-central1" {
+		t.Errorf("expected Location us-central1, got %s", cfg.Location)
+	}
+	if cfg.Model != "gemini-3.6-flash" {
+		t.Errorf("expected Model gemini-3.6-flash, got %s", cfg.Model)
+	}
 }
 
-func TestToolSet_LookupAndExecute(t *testing.T) {
-	executed := false
-	handler := func(ctx context.Context, rawArgs json.RawMessage) (string, error) {
-		executed = true
-		return `{"status":"ok"}`, nil
+func TestNewClient_MissingConfigError(t *testing.T) {
+	ctx := context.Background()
+	cfg := Config{} // Missing Project and Location
+
+	client, err := NewClient(ctx, cfg)
+	if err == nil {
+		t.Errorf("expected error for missing GOOGLE_CLOUD_PROJECT and GOOGLE_CLOUD_LOCATION, got nil")
+	}
+	if client != nil {
+		t.Errorf("expected nil client on config error, got %v", client)
+	}
+}
+
+func TestFunctionTool(t *testing.T) {
+	type DummyArgs struct {
+		Message string `json:"message"`
+	}
+	type DummyResult struct {
+		Reply string `json:"reply"`
 	}
 
-	tool := agent.Tool{
-		Name:        "test_tool",
-		Description: "A test tool",
-		Handler:     handler,
+	dummyFn := func(ctx agent.Context, args DummyArgs) (DummyResult, error) {
+		return DummyResult{Reply: "Hello: " + args.Message}, nil
 	}
 
-	ts := agent.NewToolSet(tool)
-
-	found, ok := ts.Lookup("test_tool")
-	if !ok || found.Name != "test_tool" {
-		t.Fatalf("expected to find test_tool")
-	}
-
-	_, ok = ts.Lookup("unknown_tool")
-	if ok {
-		t.Errorf("expected false for unknown_tool")
-	}
-
-	out, err := found.Handler(context.Background(), json.RawMessage(`{}`))
+	tl, err := NewFunctionTool("dummy_tool", "A dummy tool for testing", dummyFn)
 	if err != nil {
-		t.Fatalf("unexpected handler error: %v", err)
+		t.Fatalf("failed to create function tool: %v", err)
 	}
-	if !executed {
-		t.Errorf("expected tool handler execution flag to be true")
-	}
-	if out != `{"status":"ok"}` {
-		t.Errorf("expected handler output `{\"status\":\"ok\"}`, got %s", out)
+	if tl == nil {
+		t.Fatalf("expected non-nil tool.Tool")
 	}
 }
 
-func TestMessageHelpers(t *testing.T) {
-	userMsg := agent.UserMessage("Hello user")
-	devMsg := agent.DeveloperMessage("Dev instruction")
-	asstMsg := agent.AssistantMessage("Assistant response")
-
-	if userMsg.OfMessage == nil {
-		t.Errorf("expected userMsg OfMessage non-nil")
-	}
-	if devMsg.OfMessage == nil {
-		t.Errorf("expected devMsg OfMessage non-nil")
-	}
-	if asstMsg.OfMessage == nil {
-		t.Errorf("expected asstMsg OfMessage non-nil")
+func TestParseStructuredResponse(t *testing.T) {
+	type AuditReport struct {
+		RiskLevel string `json:"risk_level"`
+		Count     int    `json:"count"`
 	}
 
-	ptr := agent.StringPtr("test_string")
-	if ptr == nil || *ptr != "test_string" {
-		t.Errorf("expected StringPtr to return pointer to 'test_string'")
+	jsonStr := `{"risk_level":"LOW","count":5}`
+	report, err := ParseStructuredResponse[AuditReport](jsonStr)
+	if err != nil {
+		t.Fatalf("unexpected error parsing structured response: %v", err)
+	}
+	if report.RiskLevel != "LOW" {
+		t.Errorf("expected RiskLevel LOW, got %s", report.RiskLevel)
+	}
+	if report.Count != 5 {
+		t.Errorf("expected Count 5, got %d", report.Count)
 	}
 }
-

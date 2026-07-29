@@ -34,11 +34,11 @@ func WithTenantTx(ctx context.Context, pool *pgxpool.Pool, companyID uuid.UUID, 
 }
 
 // ValidateUserCompanyAccess checks if a user has authorized access to a company.
-// Dev mode bypass for uuid.Nil is ONLY allowed if ALLOW_DEV_ANONYMOUS environment variable is explicitly set to "true".
+// Dev/Demo mode bypass for uuid.Nil is ONLY allowed if ALLOW_DEV_ANONYMOUS or ALLOW_DEMO_MODE environment variable is explicitly set to "true".
 func ValidateUserCompanyAccess(ctx context.Context, db DBTX, userID, companyID uuid.UUID) (bool, error) {
 	if userID == uuid.Nil {
-		if os.Getenv("ALLOW_DEV_ANONYMOUS") == "true" {
-			log.Printf("[SECURITY WARNING] Anonymous dev bypass active for company %s", companyID)
+		if os.Getenv("ALLOW_DEV_ANONYMOUS") == "true" || os.Getenv("ALLOW_DEMO_MODE") == "true" {
+			log.Printf("[SECURITY WARNING] Anonymous dev/demo bypass active for company %s", companyID)
 			return true, nil
 		}
 		return false, nil

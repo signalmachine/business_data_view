@@ -51,47 +51,78 @@ func TestJWTAuthMiddleware(t *testing.T) {
 
 	tests := []struct {
 		name              string
+		method            string
 		authHeader        string
 		allowDevAnonymous bool
+		allowDemoMode     bool
 		wantStatus        int
 		wantUserID        uuid.UUID
 	}{
 		{
 			name:              "Valid Bearer Token",
+			method:            http.MethodGet,
 			authHeader:        "Bearer " + validTokenStr,
 			allowDevAnonymous: false,
+			allowDemoMode:     false,
 			wantStatus:        http.StatusOK,
 			wantUserID:        validUserID,
 		},
 		{
 			name:              "Missing Header (Dev Anonymous Disallowed)",
+			method:            http.MethodGet,
 			authHeader:        "",
 			allowDevAnonymous: false,
+			allowDemoMode:     false,
 			wantStatus:        http.StatusUnauthorized,
 		},
 		{
 			name:              "Missing Header (Dev Anonymous Allowed)",
+			method:            http.MethodGet,
 			authHeader:        "",
 			allowDevAnonymous: true,
+			allowDemoMode:     false,
 			wantStatus:        http.StatusOK,
 			wantUserID:        uuid.Nil,
 		},
 		{
+			name:              "Missing Header (Demo Mode Allowed - GET)",
+			method:            http.MethodGet,
+			authHeader:        "",
+			allowDevAnonymous: false,
+			allowDemoMode:     true,
+			wantStatus:        http.StatusOK,
+			wantUserID:        uuid.Nil,
+		},
+		{
+			name:              "Missing Header (Demo Mode Allowed - POST Forbidden)",
+			method:            http.MethodPost,
+			authHeader:        "",
+			allowDevAnonymous: false,
+			allowDemoMode:     true,
+			wantStatus:        http.StatusForbidden,
+		},
+		{
 			name:              "Malformed Header Format",
+			method:            http.MethodGet,
 			authHeader:        "Token " + validTokenStr,
 			allowDevAnonymous: false,
+			allowDemoMode:     false,
 			wantStatus:        http.StatusUnauthorized,
 		},
 		{
 			name:              "Expired Token",
+			method:            http.MethodGet,
 			authHeader:        "Bearer " + expiredTokenStr,
 			allowDevAnonymous: false,
+			allowDemoMode:     false,
 			wantStatus:        http.StatusUnauthorized,
 		},
 		{
 			name:              "Invalid Signature Token",
+			method:            http.MethodGet,
 			authHeader:        "Bearer " + wrongSecretTokenStr,
 			allowDevAnonymous: false,
+			allowDemoMode:     false,
 			wantStatus:        http.StatusUnauthorized,
 		},
 	}
@@ -104,10 +135,14 @@ func TestJWTAuthMiddleware(t *testing.T) {
 				w.WriteHeader(http.StatusOK)
 			})
 
-			middleware := auth.JWTAuthMiddleware(secret, tt.allowDevAnonymous)
+			middleware := auth.JWTAuthMiddleware(secret, tt.allowDevAnonymous, tt.allowDemoMode)
 			handler := middleware(nextHandler)
 
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/reports/trial-balance", nil)
+			method := tt.method
+			if method == "" {
+				method = http.MethodGet
+			}
+			req := httptest.NewRequest(method, "/api/v1/reports/trial-balance", nil)
 			if tt.authHeader != "" {
 				req.Header.Set("Authorization", tt.authHeader)
 			}

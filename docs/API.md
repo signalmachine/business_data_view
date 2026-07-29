@@ -15,6 +15,32 @@ Used by `tally_connector.exe` and external ingestion courier daemons.
 Used by human users interacting with the web portal and reporting services.
 - **Header:** `Authorization: Bearer <jwt_token>`
 - **Behavior:** Validates JWT claims and extracts `user_id`.
+- **Production Security Enforcement:** Unless `ALLOW_DEV_ANONYMOUS=true` is enabled, `JWT_SECRET` must be set and contain at least 32 characters on server startup, or the process halts with `log.Fatalf`.
+
+### 3. Anonymous Read-Only Demo Mode
+When `ALLOW_DEMO_MODE=true` is set on the Cloud Core server:
+- **Behavior:** Unauthenticated visitors accessing `GET` endpoints are permitted to inspect financial reports for active companies (`user_id` set to `uuid.Nil`). Any write/mutation request (`POST`, `PUT`, `DELETE`) returns `HTTP 403 Forbidden` (`{"error": "demo_read_only", "message": "Demo mode is read-only. Please log in to perform write operations."}`).
+
+---
+
+## 🔑 Auth & Session Endpoints
+
+### 1. Get Auth / Demo Status
+- **Endpoint:** `GET /api/v1/auth/status`
+- **Auth:** Unauthenticated
+- **Response:**
+```json
+{
+  "demo_mode": true,
+  "dev_mode": false
+}
+```
+
+### 2. User Login
+- **Endpoint:** `POST /api/v1/auth/login`
+- **Auth:** Unauthenticated
+- **Body:** `{"email": "admin@company.com", "password": "secretpassword"}`
+- **Response:** `{"status": "success", "token": "<jwt_token>", "user_id": "<uuid>"}`
 
 ---
 

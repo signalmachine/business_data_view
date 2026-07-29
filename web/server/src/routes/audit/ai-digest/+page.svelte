@@ -32,7 +32,7 @@
     <div class="page-header flex-between">
         <div>
             <h1 class="page-title">AI Executive Audit Digest</h1>
-            <p class="page-subtitle">Powered by OpenAI Responses API for {appState.activeCompany?.company_name || 'Active Company'}</p>
+            <p class="page-subtitle">Powered by Google ADK v2 (Vertex AI Gemini) for {appState.activeCompany?.company_name || 'Active Company'}</p>
         </div>
         <Button variant="primary" disabled={loading} onclick={generateDigest}>
             {loading ? 'Generating AI Analysis...' : '⚡ Generate Fresh AI Digest'}
@@ -50,7 +50,7 @@
         <div class="panel">
             <div class="panel-header">
                 <span class="panel-title">Executive Audit Digest</span>
-                <Badge variant="info">GPT-4o Responses API</Badge>
+                <Badge variant="info">Gemini ADK v2</Badge>
             </div>
             <div class="digest-summary" style="white-space: pre-wrap;">
                 {digest.digest || digest.executive_summary}
@@ -96,7 +96,7 @@
     {:else}
         <div class="panel" style="padding: 2.5rem; text-align: center;">
             <h2 style="font-size: 1.125rem; font-weight: 600; margin-bottom: 0.5rem;">No AI Digest Generated Yet</h2>
-            <p style="color: var(--text-muted); font-size: 0.875rem; margin-bottom: 1rem;">Click "Generate Fresh AI Digest" above to analyze your synced Tally books using OpenAI Responses API.</p>
+            <p style="color: var(--text-muted); font-size: 0.875rem; margin-bottom: 1rem;">Click "Generate Fresh AI Digest" above to analyze your synced Tally books using Google ADK v2 & Vertex AI Gemini.</p>
         </div>
     {/if}
 </div>

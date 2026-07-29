@@ -5,6 +5,12 @@
     --primary-focus: rgba(79, 70, 229, 0.08);
     --primary-light: #e0e7ff;
 
+    /* Advanced Surface & Glassmorphism Tokens */
+    --bg-glass: rgba(255, 255, 255, 0.75);
+    --bg-glass-dark: rgba(15, 23, 42, 0.85);
+    --glass-blur: blur(12px);
+    --border-glass: rgba(226, 232, 240, 0.6);
+
     /* Clean Flat Surfaces */
     --bg-app: #f8fafc;
     --bg-surface: #ffffff;
@@ -12,6 +18,13 @@
     --bg-surface-subtle: #f8fafc;
     --border-color: #e2e8f0;
     --border-strong: #cbd5e1;
+
+    /* Financial Chart Palette */
+    --chart-revenue: #10b981;
+    --chart-expense: #ef4444;
+    --chart-tax: #f59e0b;
+    --chart-asset: #3b82f6;
+    --chart-liability: #8b5cf6;
 
     /* Text Hierarchy */
     --text-main: #0f172a;
@@ -41,9 +54,15 @@
     --radius-lg: 0.5rem;
     --radius-full: 9999px;
 
-    /* Shadows */
+    /* Shadows & Elevation */
     --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
     --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+    --shadow-card: 0 4px 20px -2px rgba(0, 0, 0, 0.05);
+    --shadow-card-hover: 0 8px 30px -4px rgba(79, 70, 229, 0.12);
+    --focus-ring: 0 0 0 3px rgba(79, 70, 229, 0.25);
+
+    /* Live Read-Only Demo Mode Banner Tokens */
+    --bg-demo-banner: linear-gradient(90deg, #2563eb 0%, #1d4ed8 100%);
 
     /* Transitions */
     --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);

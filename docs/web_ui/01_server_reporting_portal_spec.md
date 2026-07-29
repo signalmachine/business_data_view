@@ -151,7 +151,7 @@ Distinct from lower-level database mirror applications, the Server Reporting Por
   4. **Cash Payment Statutory Limit Check:** Flags individual cash vouchers exceeding the ₹10,000 threshold (Section 40A(3) of the Income Tax Act).
 
 ### 3.3 AI-Powered Executive Audit Digest (`/audit/ai-digest`)
-- **OpenAI Responses API Integration:** Sends structured anomaly and financial ratio payloads to the backend `POST /api/v1/ai/digest` endpoint.
+- **Google Go ADK v2 Integration:** Sends structured anomaly and financial ratio payloads to the backend `POST /api/v1/ai/digest` endpoint powered by Vertex AI Gemini.
 - **Interactive Markdown Drawer:** Renders natural-language executive summaries, highlighting critical audit risks, liquidity concerns, and actionable remediation steps.
 
 ---
@@ -255,7 +255,7 @@ web/server/src/
 - `GET /api/v1/reports/trial-balance?company_id={id}`: Returns ledger tree balances.
 - `GET /api/v1/reports/pnl?company_id={id}`: Returns Profit & Loss statement breakdown.
 - `GET /api/v1/anomalies?company_id={id}`: Returns audit compliance risk items.
-- `POST /api/v1/ai/digest`: Invokes OpenAI Responses API for natural language financial summaries.
+- `POST /api/v1/ai/digest`: Invokes Google Go ADK v2 agent for natural language financial summaries via Vertex AI Gemini.
 
 ---
 

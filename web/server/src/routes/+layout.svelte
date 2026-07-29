@@ -4,6 +4,8 @@
     import { goto } from '$app/navigation';
     import { base } from '$app/paths';
     import { appState } from '$lib/stores.svelte';
+    import { onMount } from 'svelte';
+    import CommandPalette from '$lib/components/CommandPalette.svelte';
 
     interface NavItem {
         label: string;
@@ -69,7 +71,6 @@
         topNav.find((s) => s.id === activeSection)?.items || []
     );
 
-    // Group items by sub-group if present
     let groupedItems = $derived.by(() => {
         const groups: Record<string, NavItem[]> = {};
         for (const item of currentSectionItems) {
@@ -87,12 +88,10 @@
         goto(target);
     }
 
-    import { onMount } from 'svelte';
-
     let { data, children } = $props();
 
     let isSearchOpen = $state(false);
-    let searchInputText = $state('');
+    let isMobileMenuOpen = $state(false);
 
     $effect(() => {
         if (data?.companies && data.companies.length > 0) {
@@ -107,7 +106,7 @@
     onMount(() => {
         const token = localStorage.getItem('jwt_token');
         const path = $page.url.pathname;
-        if (!token && !path.includes('/login')) {
+        if (!token && !data?.isDemo && !path.includes('/login')) {
             goto(`${base}/login`);
         }
 
@@ -132,27 +131,8 @@
         goto(newUrl.pathname + newUrl.search, { replaceState: true });
     }
 
-    const allSearchableLinks = [
-        { title: 'Trial Balance Statement', path: '/reports/trial-balance', category: 'Reports' },
-        { title: 'Profit & Loss Statement', path: '/reports/pnl', category: 'Reports' },
-        { title: 'Balance Sheet Statement', path: '/reports/balance-sheet', category: 'Reports' },
-        { title: 'Ledger Explorer', path: '/reports/ledgers', category: 'Reports' },
-        { title: 'Voucher Register', path: '/reports/vouchers', category: 'Reports' },
-        { title: 'Anomaly Risk Feed', path: '/audit/anomalies', category: 'Audit' },
-        { title: 'GST / TDS Compliance Audit', path: '/audit/statutory', category: 'Audit' },
-        { title: 'AI Executive Audit Digest', path: '/audit/ai-digest', category: 'Audit' },
-        { title: 'System Readiness Dashboard', path: '/dashboard/readiness', category: 'Dashboard' }
-    ];
-
-    let searchResults = $derived(
-        searchInputText.trim() === ''
-            ? allSearchableLinks
-            : allSearchableLinks.filter(l => l.title.toLowerCase().includes(searchInputText.toLowerCase()))
-    );
-
     function selectSearchResult(path: string) {
         isSearchOpen = false;
-        searchInputText = '';
         const target = `${base}${path}${appState.activeCompanyId ? `?company_id=${appState.activeCompanyId}` : ''}`;
         goto(target);
     }
@@ -168,9 +148,27 @@
     {/if}
 {:else}
     <div class="app-container">
+        {#if data?.isDemo}
+            <div class="demo-banner">
+                <span>🎮 <strong>Live Demo Mode:</strong> You are exploring live accounting data in Read-Only Mode.</span>
+                <a href="{base}/login" class="demo-login-btn">Log In</a>
+            </div>
+        {/if}
         <!-- Top Header -->
         <header class="app-header">
             <div class="brand-section">
+                <button
+                    type="button"
+                    class="mobile-toggle-btn"
+                    onclick={() => isMobileMenuOpen = !isMobileMenuOpen}
+                    aria-label="Toggle Navigation Drawer"
+                >
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="3" y1="12" x2="21" y2="12"/>
+                        <line x1="3" y1="6" x2="21" y2="6"/>
+                        <line x1="3" y1="18" x2="21" y2="18"/>
+                    </svg>
+                </button>
                 <span class="status-pulse {appState.isOnline ? '' : 'offline'}"></span>
                 <span>Tally View</span>
             </div>
@@ -198,6 +196,10 @@
                     {/each}
                 </select>
                 <button type="button" class="search-hint-btn" onclick={() => isSearchOpen = true}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right: 4px;">
+                        <circle cx="11" cy="11" r="8"/>
+                        <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                    </svg>
                     Ctrl + K
                 </button>
             </div>
@@ -205,7 +207,7 @@
 
         <!-- App Body (Sidebar + Workbench) -->
         <div class="app-body">
-            <aside class="sidebar">
+            <aside class="sidebar {isMobileMenuOpen ? 'mobile-open' : ''}">
                 {#each Object.entries(groupedItems) as [groupName, items]}
                     {#if Object.keys(groupedItems).length > 1 || groupName !== 'General'}
                         <div class="sidebar-group-title">{groupName}</div>
@@ -214,6 +216,7 @@
                         <a
                             href="{base}{item.path}{appState.activeCompanyId ? `?company_id=${appState.activeCompanyId}` : ''}"
                             class="sidebar-item {$page.url.pathname === base + item.path ? 'active' : ''}"
+                            onclick={() => isMobileMenuOpen = false}
                         >
                             {item.label}
                         </a>
@@ -230,35 +233,45 @@
     </div>
 {/if}
 
-{#if isSearchOpen}
-    <div class="search-modal-backdrop" onclick={() => isSearchOpen = false} role="presentation">
-        <div class="search-modal-dialog" onclick={(e) => e.stopPropagation()} role="presentation">
-            <div class="search-modal-header">
-                <input
-                    type="text"
-                    class="search-modal-input"
-                    placeholder="Search reports, statements, ledgers... (Esc to close)"
-                    bind:value={searchInputText}
-                    autofocus
-                />
-            </div>
-            <div class="search-modal-body">
-                {#each searchResults as item}
-                    <button
-                        type="button"
-                        class="search-result-item"
-                        onclick={() => selectSearchResult(item.path)}
-                    >
-                        <span class="result-title">{item.title}</span>
-                        <span class="result-category">{item.category}</span>
-                    </button>
-                {/each}
-            </div>
-        </div>
-    </div>
-{/if}
+<CommandPalette
+    isOpen={isSearchOpen}
+    onClose={() => isSearchOpen = false}
+    onSelect={(item) => selectSearchResult(item.path)}
+/>
 
 <style>
+    .mobile-toggle-btn {
+        display: none;
+        background: transparent;
+        border: none;
+        color: var(--text-main);
+        cursor: pointer;
+        padding: 0.25rem;
+    }
+
+    @media (max-width: 640px) {
+        .mobile-toggle-btn {
+            display: flex;
+            align-items: center;
+        }
+
+        .sidebar {
+            display: flex !important;
+            position: fixed;
+            top: var(--header-height);
+            bottom: 0;
+            left: 0;
+            z-index: 100;
+            transform: translateX(-100%);
+            transition: transform 200ms ease;
+            box-shadow: var(--shadow-md);
+        }
+
+        .sidebar.mobile-open {
+            transform: translateX(0);
+        }
+    }
+
     .company-dropdown {
         padding: 0.3125rem 0.625rem;
         background-color: var(--bg-surface-hover);
@@ -271,97 +284,48 @@
     }
 
     .search-hint-btn {
-        font-size: 0.6875rem;
+        display: flex;
+        align-items: center;
+        font-size: 0.75rem;
         font-family: var(--font-mono);
         color: var(--text-muted);
         background-color: var(--bg-surface-hover);
         border: 1px solid var(--border-color);
-        border-radius: var(--radius-sm);
-        padding: 0.125rem 0.375rem;
+        border-radius: var(--radius-md);
+        padding: 0.25rem 0.625rem;
         cursor: pointer;
-        transition: background-color 150ms;
+        transition: all 150ms;
     }
 
     .search-hint-btn:hover {
         background-color: var(--primary-focus);
         color: var(--primary);
+        border-color: var(--primary-light);
     }
 
-    .search-modal-backdrop {
-        position: fixed;
-        inset: 0;
-        background: rgba(15, 23, 42, 0.4);
-        backdrop-filter: blur(2px);
-        display: flex;
-        align-items: flex-start;
-        justify-content: center;
-        padding-top: 5rem;
-        z-index: 200;
-    }
-
-    .search-modal-dialog {
-        width: 100%;
-        max-width: 560px;
-        background: var(--bg-surface);
-        border: 1px solid var(--border-color);
-        border-radius: var(--radius-lg);
-        box-shadow: var(--shadow-md);
-        overflow: hidden;
-    }
-
-    .search-modal-header {
-        border-bottom: 1px solid var(--border-color);
-        padding: 0.75rem 1rem;
-    }
-
-    .search-modal-input {
-        width: 100%;
-        border: none;
-        outline: none;
-        font-size: 0.9375rem;
-        color: var(--text-main);
-        background: transparent;
-    }
-
-    .search-modal-body {
-        max-height: 320px;
-        overflow-y: auto;
-        padding: 0.5rem;
-        display: flex;
-        flex-direction: column;
-        gap: 0.25rem;
-    }
-
-    .search-result-item {
+    .demo-banner {
+        background: var(--bg-demo-banner);
+        color: #ffffff;
+        padding: 0.4rem 1.25rem;
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding: 0.625rem 0.75rem;
-        border: none;
-        background: transparent;
-        border-radius: var(--radius-md);
-        cursor: pointer;
-        text-align: left;
-        width: 100%;
-        transition: background-color 150ms;
-    }
-
-    .search-result-item:hover {
-        background-color: var(--bg-surface-hover);
-    }
-
-    .result-title {
+        font-size: 0.85rem;
         font-weight: 500;
-        color: var(--text-main);
-        font-size: 0.875rem;
     }
 
-    .result-category {
-        font-size: 0.75rem;
-        color: var(--text-muted);
-        background: var(--bg-surface-subtle);
-        padding: 0.125rem 0.375rem;
-        border-radius: var(--radius-sm);
-        border: 1px solid var(--border-color);
+    .demo-login-btn {
+        background: #ffffff;
+        color: #1d4ed8;
+        padding: 0.2rem 0.65rem;
+        border-radius: var(--radius-sm, 4px);
+        text-decoration: none;
+        font-weight: 600;
+        font-size: 0.8rem;
+        transition: opacity 150ms;
+    }
+
+    .demo-login-btn:hover {
+        opacity: 0.9;
     }
 </style>
