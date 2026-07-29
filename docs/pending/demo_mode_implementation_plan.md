@@ -40,9 +40,15 @@ The application will accept two new configuration settings:
    - If no token is present AND `ALLOW_DEMO_MODE=false`: return `HTTP 401 Unauthorized`.
 
 ### B. HTTP Handler Read-Only Enforcement (`cmd/server/main.go`)
-1. **Reporting & Read Endpoints (`GET`):**
+1. **Startup Security Warning (Rule #20):**
+   - When `ALLOW_DEMO_MODE=true` is detected on startup, `cmd/server/main.go` MUST print a loud security warning log:
+     ```text
+     [SECURITY WARNING]: Server starting in DEMO MODE (ALLOW_DEMO_MODE=true).
+     Unauthenticated visitors can read sample data for company ID 00000000-0000-0000-0000-000000000001.
+     ```
+2. **Reporting & Read Endpoints (`GET`):**
    - Endpoints like `GET /api/v1/dashboard/overview`, `GET /api/v1/reports/*`, `GET /api/v1/vouchers`, `GET /api/v1/companies`, `GET /api/v1/masters/*` allow demo context (`IsDemo = true`).
-   - Query execution uses `DEMO_COMPANY_ID` and runs inside `READ ONLY` transactions (`BEGIN READ ONLY; SET LOCAL app.company_id = '...'`).
+   - Query execution uses `DEMO_COMPANY_ID` and sets RLS tenant context (`SELECT set_config('app.company_id', $1, true)`) inside `READ ONLY` database transactions per **Rule #32**.
 2. **Mutation Endpoints (`POST`, `PUT`, `DELETE`):**
    - Endpoints performing data modification (e.g. `POST /api/v1/vouchers`, `POST /api/v1/masters/*`, `POST /api/v1/admin/*`, `POST /api/v1/sync/*`) check for `IsDemo == true`.
    - If `IsDemo == true`, return `HTTP 403 Forbidden`:
