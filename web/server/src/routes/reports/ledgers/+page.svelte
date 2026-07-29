@@ -36,7 +36,7 @@
             key: 'pan',
             label: 'PAN Number',
             sortable: true,
-            format: (val) => val || 'MISSING'
+            format: (val) => (val ? String(val) : 'MISSING')
         },
         {
             key: 'opening_balance',

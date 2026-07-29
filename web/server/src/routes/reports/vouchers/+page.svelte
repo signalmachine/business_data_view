@@ -46,7 +46,7 @@
             key: 'narration',
             label: 'Narration',
             sortable: false,
-            format: (val) => val || '-'
+            format: (val) => (val ? String(val) : '-')
         }
     ];
 

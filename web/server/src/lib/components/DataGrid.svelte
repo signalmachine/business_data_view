@@ -1,4 +1,4 @@
-<script lang="ts" generics="T extends Record<string, unknown>">
+<script lang="ts" generics="T extends object">
     import type { Snippet } from 'svelte';
     import EmptyState from './EmptyState.svelte';
 
@@ -56,7 +56,7 @@
     // Sort items
     let sortedItems = $derived.by(() => {
         if (!sortKey) return filteredItems;
-        const key = sortKey;
+        const key = sortKey as keyof T;
         const dirMult = sortDir === 'asc' ? 1 : -1;
 
         return [...filteredItems].sort((a, b) => {
