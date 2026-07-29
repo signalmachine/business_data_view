@@ -1,0 +1,204 @@
+package auth_test
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"business_data_view/internal/auth"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
+)
+
+func TestJWTAuthMiddleware(t *testing.T) {
+	secret := []byte("test-secret-key-12345")
+	validUserID := uuid.MustParse("11111111-2222-3333-4444-555555555555")
+
+	// Generate valid token
+	validClaims := &auth.Claims{
+		UserID: validUserID,
+		RegisteredClaims: jwt.RegisteredClaims{
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(1 * time.Hour)),
+		},
+	}
+	validToken := jwt.NewWithClaims(jwt.SigningMethodHS256, validClaims)
+	validTokenStr, err := validToken.SignedString(secret)
+	if err != nil {
+		t.Fatalf("failed to sign test token: %v", err)
+	}
+
+	// Generate expired token
+	expiredClaims := &auth.Claims{
+		UserID: validUserID,
+		RegisteredClaims: jwt.RegisteredClaims{
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(-1 * time.Hour)),
+		},
+	}
+	expiredToken := jwt.NewWithClaims(jwt.SigningMethodHS256, expiredClaims)
+	expiredTokenStr, err := expiredToken.SignedString(secret)
+	if err != nil {
+		t.Fatalf("failed to sign expired test token: %v", err)
+	}
+
+	// Token with wrong secret
+	wrongSecretTokenStr, err := validToken.SignedString([]byte("wrong-secret-key"))
+	if err != nil {
+		t.Fatalf("failed to sign token with wrong secret: %v", err)
+	}
+
+	tests := []struct {
+		name              string
+		authHeader        string
+		allowDevAnonymous bool
+		wantStatus        int
+		wantUserID        uuid.UUID
+	}{
+		{
+			name:              "Valid Bearer Token",
+			authHeader:        "Bearer " + validTokenStr,
+			allowDevAnonymous: false,
+			wantStatus:        http.StatusOK,
+			wantUserID:        validUserID,
+		},
+		{
+			name:              "Missing Header (Dev Anonymous Disallowed)",
+			authHeader:        "",
+			allowDevAnonymous: false,
+			wantStatus:        http.StatusUnauthorized,
+		},
+		{
+			name:              "Missing Header (Dev Anonymous Allowed)",
+			authHeader:        "",
+			allowDevAnonymous: true,
+			wantStatus:        http.StatusOK,
+			wantUserID:        uuid.Nil,
+		},
+		{
+			name:              "Malformed Header Format",
+			authHeader:        "Token " + validTokenStr,
+			allowDevAnonymous: false,
+			wantStatus:        http.StatusUnauthorized,
+		},
+		{
+			name:              "Expired Token",
+			authHeader:        "Bearer " + expiredTokenStr,
+			allowDevAnonymous: false,
+			wantStatus:        http.StatusUnauthorized,
+		},
+		{
+			name:              "Invalid Signature Token",
+			authHeader:        "Bearer " + wrongSecretTokenStr,
+			allowDevAnonymous: false,
+			wantStatus:        http.StatusUnauthorized,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var capturedCtx context.Context
+			nextHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				capturedCtx = r.Context()
+				w.WriteHeader(http.StatusOK)
+			})
+
+			middleware := auth.JWTAuthMiddleware(secret, tt.allowDevAnonymous)
+			handler := middleware(nextHandler)
+
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/reports/trial-balance", nil)
+			if tt.authHeader != "" {
+				req.Header.Set("Authorization", tt.authHeader)
+			}
+			rec := httptest.NewRecorder()
+
+			handler.ServeHTTP(rec, req)
+
+			if rec.Code != tt.wantStatus {
+				t.Errorf("status = %d, want %d", rec.Code, tt.wantStatus)
+			}
+
+			if tt.wantStatus == http.StatusOK {
+				userID, ok := capturedCtx.Value(auth.UserIDKey).(uuid.UUID)
+				if !ok {
+					t.Errorf("expected UserID in context, but not found")
+				} else if userID != tt.wantUserID {
+					t.Errorf("got UserID = %s, want %s", userID, tt.wantUserID)
+				}
+			}
+		})
+	}
+}
+
+func TestConnectorAuthMiddleware_MissingHeader(t *testing.T) {
+	middleware := auth.ConnectorAuthMiddleware(nil)
+	nextHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	handler := middleware(nextHandler)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/vouchers", nil)
+	rec := httptest.NewRecorder()
+
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("expected status 401 Unauthorized for missing API key, got %d", rec.Code)
+	}
+}
+
+func TestConnectorAuthMiddleware_InvalidKeyWithNilPool(t *testing.T) {
+	middleware := auth.ConnectorAuthMiddleware(nil)
+	nextHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	handler := middleware(nextHandler)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/vouchers", nil)
+	req.Header.Set("X-Connector-API-Key", "invalid-key")
+	rec := httptest.NewRecorder()
+
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Errorf("expected status 500 Internal Server Error when pool is nil during key lookup, got %d", rec.Code)
+	}
+}
+
+func TestCompanyIDKeyConstant(t *testing.T) {
+	if string(auth.CompanyIDKey) != "company_id" {
+		t.Errorf("expected CompanyIDKey to be 'company_id', got %q", auth.CompanyIDKey)
+	}
+}
+
+func TestGenerateJWTToken(t *testing.T) {
+	secret := []byte("super-secret-key-12345")
+	userID := uuid.New()
+
+	tokenStr, err := auth.GenerateJWTToken(userID, secret, 1*time.Hour)
+	if err != nil {
+		t.Fatalf("GenerateJWTToken failed: %v", err)
+	}
+
+	if tokenStr == "" {
+		t.Fatalf("expected non-empty token string")
+	}
+
+	// Validate generated token
+	parsedToken, err := jwt.ParseWithClaims(tokenStr, &auth.Claims{}, func(token *jwt.Token) (interface{}, error) {
+		return secret, nil
+	})
+
+	if err != nil || !parsedToken.Valid {
+		t.Fatalf("parsed generated token is invalid: %v", err)
+	}
+
+	claims, ok := parsedToken.Claims.(*auth.Claims)
+	if !ok || claims.UserID != userID {
+		t.Errorf("expected claims UserID = %s, got %v", userID, claims.UserID)
+	}
+}
+

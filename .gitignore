@@ -1,0 +1,39 @@
+# Environment configuration & secrets
+.env
+.env.local
+*.env
+!.env.example
+env.txt
+
+# Agent & workspace rule overrides
+.agents/
+AGENTS.md
+
+# Compiled binaries and executables
+*.exe
+*.exe.stackdump
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+/server.exe
+/tally_connector.exe
+/repl.exe
+/seed.exe
+/admin.exe
+
+# Build, frontend & test directories
+bin/
+dist/
+node_modules/
+.svelte-kit/
+coverage.out
+
+# IDE and OS files
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db

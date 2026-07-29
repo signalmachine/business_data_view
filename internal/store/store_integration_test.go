@@ -1,0 +1,474 @@
+//go:build integration
+// +build integration
+
+package store_test
+
+import (
+	"context"
+	"os"
+	"testing"
+
+	"business_data_view/internal/store"
+	"business_data_view/internal/tallywire"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func setupTestDB(ctx context.Context, t *testing.T) (*pgxpool.Pool, func()) {
+	t.Helper()
+	connStr := os.Getenv("TEST_DATABASE_URL")
+	if connStr == "" {
+		t.Skip("Skipping database integration test: TEST_DATABASE_URL environment variable is not set.")
+	}
+
+	pool, err := pgxpool.New(ctx, connStr)
+	if err != nil {
+		t.Fatalf("failed to connect to test database: %v", err)
+	}
+
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		t.Fatalf("test database ping failed: %v", err)
+	}
+
+	cleanup := func() {
+		pool.Close()
+	}
+	return pool, cleanup
+}
+
+func TestIngestVoucher_InsertAndUpdate(t *testing.T) {
+	ctx := context.Background()
+	pool, cleanup := setupTestDB(ctx, t)
+	defer cleanup()
+
+	companyID := uuid.New()
+	vchGUID := uuid.New().String()
+
+	v1 := tallywire.VoucherEntry{
+		TallyGUID:     vchGUID,
+		VoucherNumber: "INV-INT-001",
+		VoucherType:   "Sales",
+		VchDate:       "2026-04-15",
+		FiscalYear:    "FY2027",
+		AlterID:       1001,
+		Amount:        "5000.00",
+		Lines: []tallywire.LedgerLine{
+			{LedgerName: "Test Party", Amount: "5000.00", Side: "debit", IsDeemedPositive: true},
+			{LedgerName: "Sales Revenue", Amount: "5000.00", Side: "credit", IsDeemedPositive: false},
+		},
+	}
+
+	// Insert voucher
+	var status string
+	err := store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
+		var err error
+		status, err = store.IngestVoucher(ctx, tx, companyID, v1)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("IngestVoucher insert error: %v", err)
+	}
+	if status != "inserted" {
+		t.Errorf("expected status 'inserted', got %s", status)
+	}
+
+	// Update voucher with higher AlterID
+	v2 := v1
+	v2.AlterID = 1002
+	v2.Amount = "6000.00"
+	v2.Lines[0].Amount = "6000.00"
+	v2.Lines[1].Amount = "6000.00"
+
+	err = store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
+		var err error
+		status, err = store.IngestVoucher(ctx, tx, companyID, v2)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("IngestVoucher update error: %v", err)
+	}
+	if status != "updated" {
+		t.Errorf("expected status 'updated', got %s", status)
+	}
+}
+
+func TestSyncCursors_SetAndGet(t *testing.T) {
+	ctx := context.Background()
+	pool, cleanup := setupTestDB(ctx, t)
+	defer cleanup()
+
+	companyID := uuid.New()
+
+	err := store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
+		return store.SetCursor(ctx, tx, companyID, "voucher", 12345)
+	})
+	if err != nil {
+		t.Fatalf("SetCursor failed: %v", err)
+	}
+
+	var lastAlterID int64
+	err = store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT last_alter_id FROM tally.sync_cursors WHERE company_id = $1 AND record_type = 'voucher'`, companyID).Scan(&lastAlterID)
+	})
+	if err != nil {
+		t.Fatalf("Query cursor failed: %v", err)
+	}
+	if lastAlterID != 12345 {
+		t.Errorf("expected lastAlterID 12345, got %d", lastAlterID)
+	}
+}
+
+func TestIngestLedger_InsertAndUpdate(t *testing.T) {
+	ctx := context.Background()
+	pool, cleanup := setupTestDB(ctx, t)
+	defer cleanup()
+
+	companyID := uuid.New()
+	ledgerGUID := uuid.New().String()
+
+	l1 := tallywire.LedgerEntry{
+		TallyGUID:      ledgerGUID,
+		AlterID:        101,
+		Name:           "Sundry Debtor A",
+		ParentGroup:    "Sundry Debtors",
+		OpeningBalance: "-5000.00",
+		GSTIN:          "27AAAAA0000A1Z5",
+	}
+
+	err := store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
+		return store.IngestLedger(ctx, tx, companyID, l1)
+	})
+	if err != nil {
+		t.Fatalf("IngestLedger insert error: %v", err)
+	}
+
+	// Verify inserted record
+	err = store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
+		var name, gstin, partyType string
+		err := tx.QueryRow(ctx, `SELECT name, gstin, party_type FROM tally.ledgers WHERE company_id = $1 AND name = $2`, companyID, "Sundry Debtor A").Scan(&name, &gstin, &partyType)
+		if err != nil {
+			return err
+		}
+		if partyType != "Regular" {
+			t.Errorf("expected party_type 'Regular' derived from Sundry Debtors, got %q", partyType)
+		}
+		if gstin != "27AAAAA0000A1Z5" {
+			t.Errorf("expected gstin '27AAAAA0000A1Z5', got %q", gstin)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Query ingested ledger failed: %v", err)
+	}
+
+	// Update with higher AlterID
+	l2 := l1
+	l2.AlterID = 102
+	l2.Name = "Sundry Debtor A Updated"
+
+	err = store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
+		return store.IngestLedger(ctx, tx, companyID, l2)
+	})
+	if err != nil {
+		t.Fatalf("IngestLedger update error: %v", err)
+	}
+}
+
+func TestIngestStockItem_InsertAndUpdate(t *testing.T) {
+	ctx := context.Background()
+	pool, cleanup := setupTestDB(ctx, t)
+	defer cleanup()
+
+	companyID := uuid.New()
+	itemGUID := uuid.New().String()
+
+	s1 := tallywire.StockItemEntry{
+		TallyGUID:      itemGUID,
+		AlterID:        501,
+		Name:           "Widget X",
+		ParentGroup:    "Finished Goods",
+		BaseUnits:      "Pcs",
+		OpeningBalance: "100 Pcs",
+		OpeningValue:   "-5000.00",
+	}
+
+	err := store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
+		return store.IngestStockItem(ctx, tx, companyID, s1)
+	})
+	if err != nil {
+		t.Fatalf("IngestStockItem insert error: %v", err)
+	}
+
+	err = store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
+		var name, baseUnits string
+		err := tx.QueryRow(ctx, `SELECT name, base_units FROM tally.stock_items WHERE company_id = $1 AND name = $2`, companyID, "Widget X").Scan(&name, &baseUnits)
+		if err != nil {
+			return err
+		}
+		if baseUnits != "Pcs" {
+			t.Errorf("expected base_units 'Pcs', got %q", baseUnits)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Query ingested stock item failed: %v", err)
+	}
+}
+
+func TestIngestGroup_And_Godown(t *testing.T) {
+	ctx := context.Background()
+	pool, cleanup := setupTestDB(ctx, t)
+	defer cleanup()
+
+	companyID := uuid.New()
+
+	g := tallywire.GroupEntry{
+		TallyGUID:    uuid.New().String(),
+		AlterID:      201,
+		Name:         "Current Assets Custom",
+		Parent:       "Assets",
+		PrimaryGroup: "Assets",
+		IsRevenue:    false,
+	}
+
+	err := store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
+		return store.IngestGroup(ctx, tx, companyID, g)
+	})
+	if err != nil {
+		t.Fatalf("IngestGroup failed: %v", err)
+	}
+
+	gd := tallywire.GodownEntry{
+		TallyGUID: uuid.New().String(),
+		Name:      "Warehouse North",
+		Parent:    "Main Location",
+	}
+
+	err = store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
+		return store.IngestGodown(ctx, tx, companyID, gd)
+	})
+	if err != nil {
+		t.Fatalf("IngestGodown failed: %v", err)
+	}
+}
+
+func TestIngestCompany_And_Discovery(t *testing.T) {
+	ctx := context.Background()
+	pool, cleanup := setupTestDB(ctx, t)
+	defer cleanup()
+
+	cGUID := uuid.New().String()
+	c1 := store.Company{
+		DisplayName: "Test Enterprise",
+		TallyGUID:   cGUID,
+	}
+
+	cid, err := store.IngestCompany(ctx, pool, c1)
+	if err != nil {
+		t.Fatalf("IngestCompany failed: %v", err)
+	}
+	if cid == uuid.Nil {
+		t.Fatal("expected non-nil company_id")
+	}
+
+	ownerUserID := uuid.New()
+	disc := store.DiscoveredCompanyParams{
+		TallyGUID:     cGUID,
+		DisplayName:   "Test Enterprise Ltd",
+		CompanyNumber: "10099",
+		GSTIN:         "27AAAAA0000A1Z5",
+		PAN:           "AAAAA0000A",
+		OwnerUserID:   ownerUserID,
+	}
+
+	cid2, err := store.IngestDiscoveredCompany(ctx, pool, disc)
+	if err != nil {
+		t.Fatalf("IngestDiscoveredCompany failed: %v", err)
+	}
+	if cid != cid2 {
+		t.Errorf("expected matching company_id on upsert: %s vs %s", cid, cid2)
+	}
+
+	// Reconcile open status
+	err = store.ReconcileCompanyOpenStatus(ctx, pool, ownerUserID, []string{cGUID})
+	if err != nil {
+		t.Fatalf("ReconcileCompanyOpenStatus failed: %v", err)
+	}
+}
+
+func TestReconcileTombstones_SuccessPaths(t *testing.T) {
+	ctx := context.Background()
+	pool, cleanup := setupTestDB(ctx, t)
+	defer cleanup()
+
+	companyID := uuid.New()
+	vchGUIDStr := uuid.New().String()
+	vchGUID := uuid.MustParse(vchGUIDStr)
+
+	v := tallywire.VoucherEntry{
+		TallyGUID:     vchGUIDStr,
+		VoucherNumber: "TB-001",
+		VoucherType:   "Sales",
+		VchDate:       "2026-04-15",
+		FiscalYear:    "FY2027",
+		AlterID:       9901,
+		Amount:        "100.00",
+		Lines: []tallywire.LedgerLine{
+			{LedgerName: "Party TB", Amount: "100.00", Side: "debit", IsDeemedPositive: true},
+			{LedgerName: "Sales TB", Amount: "100.00", Side: "credit", IsDeemedPositive: false},
+		},
+	}
+
+	err := store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
+		_, err := store.IngestVoucher(ctx, tx, companyID, v)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("IngestVoucher for tombstone test failed: %v", err)
+	}
+
+	// Reconcile with empty liveGUIDs map -> should tombstone the voucher
+	liveGUIDs := make(map[uuid.UUID]struct{})
+	var count int
+	err = store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
+		var err error
+		count, err = store.ReconcileTombstones(ctx, tx, companyID, "voucher", "FY2027", liveGUIDs, 1001)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("ReconcileTombstones failed: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("expected 1 tombstoned voucher, got %d", count)
+	}
+
+	// Verify is_deleted flag is now true
+	err = store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
+		var isDeleted bool
+		err := tx.QueryRow(ctx, `SELECT is_deleted FROM tally.vouchers WHERE company_id = $1 AND voucher_guid = $2`, companyID, vchGUID).Scan(&isDeleted)
+		if err != nil {
+			return err
+		}
+		if !isDeleted {
+			t.Errorf("expected voucher to be marked is_deleted = true")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("verification query failed: %v", err)
+	}
+}
+
+func TestValidateUserCompanyAccess(t *testing.T) {
+	ctx := context.Background()
+	pool, cleanup := setupTestDB(ctx, t)
+	defer cleanup()
+
+	companyID := uuid.New()
+
+	// Dev mode bypass with uuid.Nil
+	allowed, err := store.ValidateUserCompanyAccess(ctx, pool, uuid.Nil, companyID)
+	if err != nil {
+		t.Fatalf("ValidateUserCompanyAccess error: %v", err)
+	}
+	if !allowed {
+		t.Errorf("expected dev mode bypass (uuid.Nil) to return allowed=true")
+	}
+
+	// Ungranted user ID
+	userID := uuid.New()
+	allowed, err = store.ValidateUserCompanyAccess(ctx, pool, userID, companyID)
+	if err != nil {
+		t.Fatalf("ValidateUserCompanyAccess error: %v", err)
+	}
+	if allowed {
+		t.Errorf("expected ungranted user to return allowed=false")
+	}
+}
+
+func TestReconcileCompanyOpenStatus_MultiTenantIsolation(t *testing.T) {
+	ctx := context.Background()
+	pool, cleanup := setupTestDB(ctx, t)
+	defer cleanup()
+
+	ownerA := uuid.New()
+	ownerB := uuid.New()
+	guidA := uuid.New().String()
+	guidB := uuid.New().String()
+
+	cA, err := store.IngestDiscoveredCompany(ctx, pool, store.DiscoveredCompanyParams{
+		TallyGUID:   guidA,
+		DisplayName: "Company A",
+		OwnerUserID: ownerA,
+	})
+	if err != nil {
+		t.Fatalf("IngestDiscoveredCompany A failed: %v", err)
+	}
+
+	cB, err := store.IngestDiscoveredCompany(ctx, pool, store.DiscoveredCompanyParams{
+		TallyGUID:   guidB,
+		DisplayName: "Company B",
+		OwnerUserID: ownerB,
+	})
+	if err != nil {
+		t.Fatalf("IngestDiscoveredCompany B failed: %v", err)
+	}
+
+	// Owner A reconciles with empty openGUIDs list (all owner A companies closed)
+	if err := store.ReconcileCompanyOpenStatus(ctx, pool, ownerA, []string{}); err != nil {
+		t.Fatalf("ReconcileCompanyOpenStatus failed: %v", err)
+	}
+
+	// Check status: Company A must be FALSE, Company B must remain TRUE
+	var openA, openB bool
+	_ = pool.QueryRow(ctx, "SELECT currently_open FROM tally.companies WHERE company_id = $1", cA).Scan(&openA)
+	_ = pool.QueryRow(ctx, "SELECT currently_open FROM tally.companies WHERE company_id = $1", cB).Scan(&openB)
+
+	if openA {
+		t.Errorf("expected Company A currently_open=false after empty reconcile for owner A")
+	}
+	if !openB {
+		t.Errorf("expected Company B currently_open=true (unaffected by owner A reconcile)")
+	}
+}
+
+func TestIngestGodown_WithAlterIDAndTombstone(t *testing.T) {
+	ctx := context.Background()
+	pool, cleanup := setupTestDB(ctx, t)
+	defer cleanup()
+
+	companyID := uuid.New()
+	godownGUIDStr := uuid.New().String()
+	godownGUID := uuid.MustParse(godownGUIDStr)
+
+	g1 := tallywire.GodownEntry{
+		TallyGUID: godownGUIDStr,
+		AlterID:   100,
+		Name:      "Main Warehouse",
+		Parent:    "Primary",
+	}
+
+	if err := store.IngestGodown(ctx, pool, companyID, g1); err != nil {
+		t.Fatalf("IngestGodown failed: %v", err)
+	}
+
+	// Reconcile tombstone for godown
+	liveMap := make(map[uuid.UUID]struct{})
+	tombstoned, err := store.ReconcileTombstones(ctx, pool, companyID, "godown", "", liveMap, 1)
+	if err != nil {
+		t.Fatalf("ReconcileTombstones for godown failed: %v", err)
+	}
+	if tombstoned != 1 {
+		t.Errorf("expected 1 tombstoned godown, got %d", tombstoned)
+	}
+
+	var isDeleted bool
+	_ = pool.QueryRow(ctx, "SELECT is_deleted FROM tally.godowns WHERE company_id = $1 AND godown_guid = $2", companyID, godownGUID).Scan(&isDeleted)
+	if !isDeleted {
+		t.Errorf("expected godown is_deleted=true after tombstone reconciliation")
+	}
+}
+
