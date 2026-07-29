@@ -54,8 +54,40 @@ func handleLocalStatus(w http.ResponseWriter, r *http.Request) {
 	vchAlterID := lastCursors["voucher"]
 	syncStateMu.RUnlock()
 
-	if activeComp == "" {
-		client := &http.Client{Timeout: 3 * time.Second}
+	client := &http.Client{Timeout: 1500 * time.Millisecond}
+
+	// Probe Tally Prime URL
+	tallyConnected := false
+	var tallyLatency int64 = 0
+	if tallyURL != "" {
+		t0 := time.Now()
+		resp, err := client.Get(tallyURL)
+		if err == nil {
+			tallyConnected = true
+			tallyLatency = time.Since(t0).Milliseconds()
+			resp.Body.Close()
+		}
+	}
+
+	// Probe Cloud API health
+	cloudOnline := false
+	if cloudURL != "" {
+		req, err := http.NewRequest("GET", cloudURL+"/api/v1/health", nil)
+		if err == nil {
+			if apiKey != "" {
+				req.Header.Set("X-Connector-API-Key", apiKey)
+			}
+			resp, err := client.Do(req)
+			if err == nil {
+				if resp.StatusCode == http.StatusOK {
+					cloudOnline = true
+				}
+				resp.Body.Close()
+			}
+		}
+	}
+
+	if activeComp == "" && cloudOnline {
 		req, err := http.NewRequest("GET", cloudURL+"/api/v1/sync/status?record_type=voucher", nil)
 		if err == nil && apiKey != "" {
 			req.Header.Set("X-Connector-API-Key", apiKey)
@@ -76,14 +108,14 @@ func handleLocalStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	json.NewEncoder(w).Encode(LocalStatusResponse{
-		TallyConnected:  true,
+		TallyConnected:  tallyConnected,
 		TallyURL:        tallyURL,
-		CloudAPIOnline:  true,
+		CloudAPIOnline:  cloudOnline,
 		CloudURL:        cloudURL,
 		ActiveCompany:   activeComp,
 		BooksStartDate:  booksStart,
 		LastAlterID:     vchAlterID,
-		ResponseTimeMS:  8,
+		ResponseTimeMS:  tallyLatency,
 	})
 }
 
@@ -130,17 +162,48 @@ func handleLocalCursors(w http.ResponseWriter, r *http.Request) {
 
 func handleLocalSyncTrigger(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "triggered", "message": "Historical backfill initiated"})
+	w.WriteHeader(http.StatusNotImplemented)
+	json.NewEncoder(w).Encode(map[string]string{
+		"error":   "not_implemented",
+		"message": "Manual sync trigger is not supported via local control panel UI",
+	})
 }
 
 func handleLocalTombstoneTrigger(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "triggered", "message": "Tombstone GUID sweep initiated"})
+	w.WriteHeader(http.StatusNotImplemented)
+	json.NewEncoder(w).Encode(map[string]string{
+		"error":   "not_implemented",
+		"message": "Manual tombstone sweep trigger is not supported via local control panel UI",
+	})
 }
 
 func handleLocalConfigSave(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "saved", "message": "Configuration saved successfully"})
+	var payload struct {
+		CloudURL  string `json:"cloud_url"`
+		APIKey    string `json:"api_key"`
+		TallyPort string `json:"tally_port"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "Invalid payload"})
+		return
+	}
+
+	syncStateMu.Lock()
+	if payload.CloudURL != "" {
+		cloudURL = payload.CloudURL
+	}
+	if payload.APIKey != "" {
+		apiKey = payload.APIKey
+	}
+	if payload.TallyPort != "" {
+		tallyURL = fmt.Sprintf("http://localhost:%s", payload.TallyPort)
+	}
+	syncStateMu.Unlock()
+
+	json.NewEncoder(w).Encode(map[string]string{"status": "saved", "message": "Configuration updated successfully"})
 }
 
 func handleLocalLogStream(w http.ResponseWriter, r *http.Request) {

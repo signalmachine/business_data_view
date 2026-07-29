@@ -1,6 +1,8 @@
 // Package store provides native pgx/v5 database access, transactional primitives,
-// high-precision APD arithmetic balance checking, and bulk pgx.CopyFrom stream writers
-// for the Business Data View unified accounting ledger.
+// and high-precision APD arithmetic balance checking for the Business Data View unified accounting ledger.
+//
+// NOTE: DBTX MUST NOT include CopyFrom. PostgreSQL binary COPY protocol operations cannot be safely
+// rolled back inside savepoint transactions without corrupting connection protocol state (Rule #1).
 package store
 
 import (
@@ -13,12 +15,11 @@ import (
 )
 
 // DBTX is the common database interface satisfied by both *pgxpool.Pool and pgx.Tx,
-// enabling transaction-agnostic query execution and CopyFrom bulk streaming.
+// enabling transaction-agnostic query execution.
 type DBTX interface {
 	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-	CopyFrom(ctx context.Context, tableName pgx.Identifier, columnNames []string, rowSrc pgx.CopyFromSource) (int64, error)
 }
 
 // Store wraps a native pgxpool.Pool connection pool.

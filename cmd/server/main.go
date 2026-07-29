@@ -43,11 +43,11 @@ func main() {
 
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
-		dsn = "postgres://app_user:app_pass@localhost:5432/finance_platform?sslmode=disable"
+		log.Fatalf("FATAL: DATABASE_URL is not set — add it to your .env file")
 	}
 	migratorDSN := os.Getenv("MIGRATION_DATABASE_URL")
 	if migratorDSN == "" {
-		migratorDSN = "postgres://migrator:migrator_pass@localhost:5432/finance_platform?sslmode=disable"
+		migratorDSN = dsn
 	}
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -541,14 +541,15 @@ func handlePostCompanies(pool *pgxpool.Pool) http.HandlerFunc {
 			return
 		}
 
+		if tenantCompanyID == uuid.Nil {
+			http.Error(w, "Unauthorized: connector credential must be bound to a company before discovery", http.StatusUnauthorized)
+			return
+		}
 		var ownerUserID uuid.UUID
-		if tenantCompanyID != uuid.Nil {
-			err := pool.QueryRow(ctx, `SELECT owner_user_id FROM tally.companies WHERE company_id = $1`, tenantCompanyID).Scan(&ownerUserID)
-			if err != nil {
-				_ = pool.QueryRow(ctx, `SELECT id FROM tally.users ORDER BY created_at ASC LIMIT 1`).Scan(&ownerUserID)
-			}
-		} else {
-			_ = pool.QueryRow(ctx, `SELECT id FROM tally.users ORDER BY created_at ASC LIMIT 1`).Scan(&ownerUserID)
+		err := pool.QueryRow(ctx, `SELECT owner_user_id FROM tally.companies WHERE company_id = $1`, tenantCompanyID).Scan(&ownerUserID)
+		if err != nil || ownerUserID == uuid.Nil {
+			http.Error(w, "Unauthorized: failed to resolve tenant owner for company", http.StatusUnauthorized)
+			return
 		}
 
 		tx, err := pool.Begin(ctx)
@@ -640,32 +641,45 @@ func handlePostTombstones(pool *pgxpool.Pool) http.HandlerFunc {
 			liveGUIDs[g] = struct{}{}
 		}
 
-		var tombstonedCount int
-		err := store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
-			runToken := uuid.New().String()
-			var syncRunID int64
-			err := tx.QueryRow(ctx, `
-				INSERT INTO tally.sync_runs (run_token, company_id, run_type, fiscal_year, started_at, status)
-				VALUES ($1, $2, 'tombstone', $3, now(), 'running')
-				RETURNING id
-			`, runToken, companyID, payload.FiscalYear).Scan(&syncRunID)
-			if err != nil {
-				return fmt.Errorf("failed to init sync run: %w", err)
-			}
+		runToken := uuid.New().String()
+		var syncRunID int64
+		err := pool.QueryRow(ctx, `
+			INSERT INTO tally.sync_runs (run_token, company_id, run_type, fiscal_year, started_at, status)
+			VALUES ($1, $2, 'tombstone', $3, now(), 'running')
+			RETURNING id
+		`, runToken, companyID, payload.FiscalYear).Scan(&syncRunID)
+		if err != nil {
+			log.Printf("[Post Tombstones Error] failed to init sync run: %v", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
 
+		var tombstonedCount int
+		txErr := store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
 			count, err := store.ReconcileTombstones(ctx, tx, companyID, payload.RecordType, payload.FiscalYear, liveGUIDs, syncRunID)
 			if err != nil {
 				return err
 			}
 			tombstonedCount = count
-
-			_, err = tx.Exec(ctx, `
-				UPDATE tally.sync_runs
-				SET finished_at = now(), status = 'committed', rows_tombstoned = $1
-				WHERE id = $2
-			`, tombstonedCount, syncRunID)
-			return err
+			return nil
 		})
+
+		if txErr != nil {
+			_, _ = pool.Exec(ctx, `
+				UPDATE tally.sync_runs
+				SET finished_at = now(), status = 'failed'
+				WHERE id = $1
+			`, syncRunID)
+			log.Printf("[Post Tombstones Error]: %v", txErr)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		_, _ = pool.Exec(ctx, `
+			UPDATE tally.sync_runs
+			SET finished_at = now(), status = 'committed', rows_tombstoned = $1
+			WHERE id = $2
+		`, tombstonedCount, syncRunID)
 
 		if err != nil {
 			log.Printf("[Post Tombstones Error]: %v", err)
@@ -1430,13 +1444,15 @@ func handleDashboardOverview(pool *pgxpool.Pool) http.HandlerFunc {
 			return
 		}
 
-		userID, _ := r.Context().Value(auth.UserIDKey).(uuid.UUID)
-		if userID != uuid.Nil {
-			hasAccess, err := store.ValidateUserCompanyAccess(r.Context(), pool, userID, companyID)
-			if err != nil || !hasAccess {
-				http.Error(w, "Forbidden", http.StatusForbidden)
-				return
-			}
+		userID, ok := r.Context().Value(auth.UserIDKey).(uuid.UUID)
+		if !ok || userID == uuid.Nil {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		hasAccess, err := store.ValidateUserCompanyAccess(r.Context(), pool, userID, companyID)
+		if err != nil || !hasAccess {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
 		}
 
 		type recentVoucher struct {
@@ -1529,9 +1545,12 @@ func handleGetLedgers(pool *pgxpool.Pool) http.HandlerFunc {
 			return
 		}
 
-		userID, _ := r.Context().Value(auth.UserIDKey).(uuid.UUID)
+		userID, ok := r.Context().Value(auth.UserIDKey).(uuid.UUID)
+		if !ok || userID == uuid.Nil {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
 		hasAccess, err := store.ValidateUserCompanyAccess(r.Context(), pool, userID, companyID)
-		log.Printf("[Get Ledgers Access Check] userID=%s, companyID=%s, hasAccess=%v, err=%v", userID, companyID, hasAccess, err)
 		if err != nil || !hasAccess {
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
@@ -1608,13 +1627,15 @@ func handleGetVouchers(pool *pgxpool.Pool) http.HandlerFunc {
 			return
 		}
 
-		userID, _ := r.Context().Value(auth.UserIDKey).(uuid.UUID)
-		if userID != uuid.Nil {
-			hasAccess, err := store.ValidateUserCompanyAccess(r.Context(), pool, userID, companyID)
-			if err != nil || !hasAccess {
-				http.Error(w, "Forbidden", http.StatusForbidden)
-				return
-			}
+		userID, ok := r.Context().Value(auth.UserIDKey).(uuid.UUID)
+		if !ok || userID == uuid.Nil {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		hasAccess, err := store.ValidateUserCompanyAccess(r.Context(), pool, userID, companyID)
+		if err != nil || !hasAccess {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
 		}
 
 		type voucherDTO struct {

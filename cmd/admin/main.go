@@ -58,7 +58,7 @@ func runMigrations() {
 		migratorDSN = os.Getenv("DATABASE_URL")
 	}
 	if migratorDSN == "" {
-		migratorDSN = "postgres://migrator:migrator_pass@localhost:5432/finance_platform?sslmode=disable"
+		log.Fatalf("FATAL: DATABASE_URL or MIGRATION_DATABASE_URL is not set — add it to your .env file")
 	}
 	if strings.HasPrefix(migratorDSN, "postgres://") {
 		migratorDSN = "pgx5://" + strings.TrimPrefix(migratorDSN, "postgres://")
@@ -88,7 +88,7 @@ func getDBPool(ctx context.Context) *pgxpool.Pool {
 	runMigrations()
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
-		dsn = "postgres://app_user:app_pass@localhost:5432/finance_platform?sslmode=disable"
+		log.Fatalf("FATAL: DATABASE_URL is not set — add it to your .env file")
 	}
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {

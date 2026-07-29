@@ -87,7 +87,17 @@ func (s *Shell) executeCommand(input string) {
 }
 
 func (s *Shell) cmdCompanyList(ctx context.Context) {
-	rows, err := s.pool.Query(ctx, `SELECT company_id, display_name, tally_guid FROM tally.companies`)
+	var rows pgx.Rows
+	var err error
+	if s.companyID != uuid.Nil {
+		rows, err = s.pool.Query(ctx, `
+			SELECT company_id, display_name, tally_guid 
+			FROM tally.companies 
+			WHERE owner_user_id = (SELECT owner_user_id FROM tally.companies WHERE company_id = $1)
+		`, s.companyID)
+	} else {
+		rows, err = s.pool.Query(ctx, `SELECT company_id, display_name, tally_guid FROM tally.companies`)
+	}
 	if err != nil {
 		fmt.Printf("Error listing companies: %v\n", err)
 		return

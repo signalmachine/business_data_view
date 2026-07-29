@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -131,6 +132,11 @@ func IngestVoucher(ctx context.Context, db DBTX, companyID uuid.UUID, v tallywir
 	_, _ = apdCtx.Sub(diff, &totalDebits, &totalCredits)
 
 	if !diff.IsZero() && len(v.Lines) > 0 {
+		extID := v.TallyGUID
+		if extID == "" {
+			extID = v.ExternalID
+		}
+		log.Printf("[Voucher Warning] Imbalanced voucher GUID %s (ExtID: %s) auto-balanced with synthetic line: diff=%s", voucherGUID, extID, diff.String())
 		partyName := strings.TrimSpace(v.PartyLedger)
 		if diff.Sign() < 0 {
 			// Debits < Credits: add missing Debit leg (e.g. Party Ledger)

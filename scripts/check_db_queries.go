@@ -32,7 +32,7 @@ func main() {
 
 	// 2. Check reports.pnl
 	var pnlCount int
-	_ = pool.QueryRow(ctx, "SELECT COUNT(*) FROM reports.pnl WHERE company_id = $1", pnlCount).Scan(&pnlCount)
+	_ = pool.QueryRow(ctx, "SELECT COUNT(*) FROM reports.pnl WHERE company_id = $1", compID).Scan(&pnlCount)
 	fmt.Printf("reports.pnl row count for company: %d\n", pnlCount)
 
 	// 3. Check tally.vouchers

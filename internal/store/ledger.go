@@ -2,10 +2,12 @@ package store
 
 import (
 	"context"
+	"log"
 	"strings"
 
 	"business_data_view/internal/tallywire"
 	"business_data_view/internal/tallyxml"
+	"github.com/cockroachdb/apd/v3"
 	"github.com/google/uuid"
 )
 
@@ -70,7 +72,13 @@ func IngestStockItem(ctx context.Context, db DBTX, companyID uuid.UUID, s tallyw
 	} else {
 		parts := strings.Fields(opBal)
 		if len(parts) > 0 {
-			opBal = strings.TrimPrefix(parts[0], "-")
+			dec, cond, err := apd.NewFromString(parts[0])
+			if err == nil && !cond.Any() {
+				opBal = dec.String()
+			} else {
+				log.Printf("[Stock Item Warning] Failed to parse opening balance '%s' for item %s: %v", s.OpeningBalance, s.Name, err)
+				opBal = parts[0]
+			}
 		}
 	}
 
@@ -80,7 +88,13 @@ func IngestStockItem(ctx context.Context, db DBTX, companyID uuid.UUID, s tallyw
 	} else {
 		parts := strings.Fields(opVal)
 		if len(parts) > 0 {
-			opVal = strings.TrimPrefix(parts[0], "-")
+			dec, cond, err := apd.NewFromString(parts[0])
+			if err == nil && !cond.Any() {
+				opVal = dec.String()
+			} else {
+				log.Printf("[Stock Item Warning] Failed to parse opening value '%s' for item %s: %v", s.OpeningValue, s.Name, err)
+				opVal = parts[0]
+			}
 		}
 	}
 

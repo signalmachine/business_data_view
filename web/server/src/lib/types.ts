@@ -4,6 +4,7 @@ export interface Company {
     company_name: string;
     books_starting_from?: string;
     last_altered_id?: number;
+    currently_open?: boolean;
     created_at?: string;
 }
 
