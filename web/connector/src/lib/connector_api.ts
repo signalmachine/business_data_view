@@ -7,30 +7,15 @@ export interface APIResult {
 }
 
 export async function fetchConnectorStatus() {
-    try {
-        const res = await fetch(`${BASE}/status`);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return await res.json();
-    } catch {
-        return {
-            tally_connected: false,
-            tally_url: 'http://localhost:9000',
-            cloud_api_online: false,
-            cloud_url: 'http://localhost:8080',
-            active_company: 'Searching for Tally Prime...',
-            books_start_date: '-'
-        };
-    }
+    const res = await fetch(`${BASE}/status`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}: Failed to fetch connector status`);
+    return await res.json();
 }
 
 export async function fetchCursors() {
-    try {
-        const res = await fetch(`${BASE}/cursors`);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return await res.json();
-    } catch {
-        return [];
-    }
+    const res = await fetch(`${BASE}/cursors`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}: Failed to fetch sync cursors`);
+    return await res.json();
 }
 
 export async function triggerManualBackfill(): Promise<APIResult> {

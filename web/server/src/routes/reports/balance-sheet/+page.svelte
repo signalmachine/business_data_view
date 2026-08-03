@@ -4,6 +4,7 @@
     import type { BalanceSheetReport } from '$lib/types';
     import Table from '$lib/components/Table.svelte';
     import Badge from '$lib/components/Badge.svelte';
+    import ExportToolbar from '$lib/components/ExportToolbar.svelte';
 
     let bsData = $state<BalanceSheetReport | null>(null);
     let loading = $state(false);
@@ -27,12 +28,121 @@
                 loading = false;
             });
     });
+
+    function exportCSV() {
+        if (!bsData) return;
+        const companyName = appState.activeCompany?.company_name || 'export';
+        const dateStr = new Date().toISOString().slice(0, 10);
+        const filename = `balance_sheet_${companyName.toLowerCase().replace(/[^a-z0-9]/g, '_')}_${dateStr}.csv`;
+
+        const liabilities = bsData.liabilities || [];
+        const assets = bsData.assets || [];
+        const maxRows = Math.max(liabilities.length, assets.length);
+
+        const rows: string[] = [
+            '"Capital & Liabilities","Amount (₹)","Assets & Investments","Amount (₹)"'
+        ];
+
+        for (let i = 0; i < maxRows; i++) {
+            const lItem = liabilities[i];
+            const aItem = assets[i];
+            const lName = lItem ? `"${(lItem.name || '').replace(/"/g, '""')}"` : '""';
+            const lAmt = lItem ? `"${(lItem.amount || 0).toFixed(2)}"` : '""';
+            const aName = aItem ? `"${(aItem.name || '').replace(/"/g, '""')}"` : '""';
+            const aAmt = aItem ? `"${(aItem.amount || 0).toFixed(2)}"` : '""';
+            rows.push(`${lName},${lAmt},${aName},${aAmt}`);
+        }
+
+        rows.push(`"TOTAL LIABILITIES","${(bsData.total_liabilities || 0).toFixed(2)}","TOTAL ASSETS","${(bsData.total_assets || 0).toFixed(2)}"`);
+
+        const csvContent = rows.join('\n');
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.setAttribute('href', url);
+        link.setAttribute('download', filename);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+    }
+
+    function exportExcel() {
+        if (!bsData) return;
+        const companyName = appState.activeCompany?.company_name || 'export';
+        const dateStr = new Date().toISOString().slice(0, 10);
+        const filename = `balance_sheet_${companyName.toLowerCase().replace(/[^a-z0-9]/g, '_')}_${dateStr}.xls`;
+
+        const liabilities = bsData.liabilities || [];
+        const assets = bsData.assets || [];
+        const maxRows = Math.max(liabilities.length, assets.length);
+
+        let bodyRows = '';
+        for (let i = 0; i < maxRows; i++) {
+            const lItem = liabilities[i];
+            const aItem = assets[i];
+            bodyRows += `
+                <tr>
+                    <td>${lItem ? lItem.name : ''}</td>
+                    <td style="text-align: right;">${lItem ? (lItem.amount || 0).toFixed(2) : ''}</td>
+                    <td>${aItem ? aItem.name : ''}</td>
+                    <td style="text-align: right;">${aItem ? (aItem.amount || 0).toFixed(2) : ''}</td>
+                </tr>
+            `;
+        }
+
+        let html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+        <head><meta charset="utf-8"/></head>
+        <body>
+        <h2>Balance Sheet Statement - ${companyName}</h2>
+        <table border="1">
+            <thead>
+                <tr style="background-color: #f8fafc;">
+                    <th>Capital & Liabilities</th>
+                    <th>Amount (₹)</th>
+                    <th>Assets & Investments</th>
+                    <th>Amount (₹)</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${bodyRows}
+                <tr style="font-weight: bold; background-color: #e2e8f0;">
+                    <td>TOTAL LIABILITIES</td>
+                    <td style="text-align: right;">${(bsData.total_liabilities || 0).toFixed(2)}</td>
+                    <td>TOTAL ASSETS</td>
+                    <td style="text-align: right;">${(bsData.total_assets || 0).toFixed(2)}</td>
+                </tr>
+            </tbody>
+        </table>
+        </body>
+        </html>`;
+
+        const blob = new Blob([html], { type: 'application/vnd.ms-excel' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.setAttribute('href', url);
+        link.setAttribute('download', filename);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+    }
 </script>
 
 <div class="page-container">
-    <div class="page-header">
-        <h1 class="page-title">Balance Sheet Statement</h1>
-        <p class="page-subtitle">Assets vs Liabilities Double-Entry Comparison for {appState.activeCompany?.company_name || 'Active Company'}</p>
+    <div class="page-header flex-between">
+        <div>
+            <h1 class="page-title">Balance Sheet Statement</h1>
+            <p class="page-subtitle">Assets vs Liabilities Double-Entry Comparison for {appState.activeCompany?.company_name || 'Active Company'}</p>
+        </div>
+
+        <div class="header-actions">
+            <ExportToolbar
+                onExportCSV={exportCSV}
+                onExportExcel={exportExcel}
+                disabled={loading || !bsData}
+            />
+        </div>
     </div>
 
     {#if errorMessage}
@@ -110,7 +220,8 @@
 </div>
 
 <style>
-    .page-header { margin-bottom: 1.5rem; }
+    .flex-between { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1.5rem; flex-wrap: wrap; gap: 1rem; }
+    .header-actions { display: flex; align-items: center; gap: 1rem; }
     .page-title { font-size: 1.5rem; font-weight: 700; }
     .page-subtitle { color: var(--text-muted); }
     :global(.summary-row td) { background-color: var(--bg-surface-subtle); border-top: 2px solid var(--border-strong); }

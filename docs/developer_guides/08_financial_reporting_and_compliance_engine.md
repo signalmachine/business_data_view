@@ -1,0 +1,176 @@
+# Developer Guide 08: Financial Reporting & Compliance Engine
+
+**Target Audience:** Financial Systems Engineers, Compliance Engineers, and AI Integration Developers.  
+**Scope:** Statutory reporting SQL views (`reports.*`), Trial Balance, Profit & Loss, Balance Sheet, Monthly balance reconciliation service (`internal/service`), Compliance anomaly engine (`analytics.*`), and Vertex AI LLM Audit Digest agent (`internal/agent` using Google Go ADK v2).
+
+---
+
+## 1. Statutory Financial Reporting Views (`reports.*`)
+
+Statutory financial reports are defined as real-time SQL views inside the `reports` database schema (`migrations/0002_reporting_views.up.sql`).
+
+```
+┌────────────────────────────────────────────────────────────────────────┐
+│                      STATUTORY REPORTING PIPELINE                      │
+│                                                                        │
+│   Raw Ledger Entries  ──►  reports.trial_balance    ──► Trial Balance  │
+│   (tally.voucher_lines)                                    Report API  │
+│                                │                                       │
+│                                ├─► reports.pnl     ──────► P&L Report  │
+│                                │                                       │
+│                                └─► reports.balance_sheet ──► Balance   │
+│                                                            Sheet Report│
+└────────────────────────────────────────────────────────────────────────┘
+```
+
+### 1.1 Trial Balance View (`reports.trial_balance`)
+Aggregates ledger line debits and credits across opening balances and transactional movements per company and ledger:
+
+```sql
+CREATE OR REPLACE VIEW reports.trial_balance WITH (security_invoker = true) AS
+SELECT
+    l.company_id,
+    l.ledger_guid,
+    l.name AS ledger_name,
+    l.parent_group,
+    l.opening_balance,
+    COALESCE(SUM(CASE WHEN v.voucher_guid IS NOT NULL AND vl.side = 'debit' THEN vl.amount ELSE 0 END), 0) AS total_debit,
+    COALESCE(SUM(CASE WHEN v.voucher_guid IS NOT NULL AND vl.side = 'credit' THEN vl.amount ELSE 0 END), 0) AS total_credit,
+    l.opening_balance
+      + COALESCE(SUM(CASE WHEN v.voucher_guid IS NOT NULL AND vl.side = 'debit' THEN vl.amount 
+                          WHEN v.voucher_guid IS NOT NULL AND vl.side = 'credit' THEN -vl.amount ELSE 0 END), 0) AS closing_balance
+FROM tally.ledgers l
+LEFT JOIN tally.voucher_lines vl
+  ON vl.company_id = l.company_id AND vl.ledger_guid = l.ledger_guid
+LEFT JOIN tally.vouchers v
+  ON v.company_id = vl.company_id AND v.voucher_guid = vl.voucher_guid
+ AND NOT v.is_deleted AND NOT v.is_cancelled AND NOT v.is_optional AND NOT v.is_scenario AND NOT v.is_postdated
+WHERE NOT l.is_deleted
+GROUP BY l.company_id, l.ledger_guid, l.name, l.parent_group, l.opening_balance;
+```
+
+### 1.2 Profit & Loss View (`reports.pnl`)
+Uses recursive CTE group hierarchy (`reports.group_hierarchy`) to filter ledgers belonging to Sales Accounts, Purchase Accounts, Direct Expenses, Indirect Expenses, Direct Incomes, and Indirect Incomes categories.
+
+### 1.3 Balance Sheet View (`reports.balance_sheet`)
+Uses group hierarchy to filter balance sheet assets, liabilities, and capital accounts, ensuring total assets equals total liabilities and equity.
+
+---
+
+## 2. Monthly Balance Reconciliation Service (`internal/service`)
+
+To detect discrepancies between Cloud Core aggregated balances and local Tally Prime monthly summaries, the `ReconcileService` compares monthly debit and credit totals.
+
+```
+                  ┌──────────────────────────────────────────────┐
+                  │                ReconcileMonth                │
+                  └──────────────────────┬───────────────────────┘
+                                         │
+                   ┌─────────────────────┴─────────────────────┐
+                   ▼                                           ▼
+      Cloud Core Monthly Totals                   Tally Prime Monthly Summary
+      (SUM from tally.voucher_lines)             (TDL Monthly Summary Query)
+                   │                                           │
+                   └─────────────────────┬─────────────────────┘
+                                         ▼
+                     Compare Debit & Credit Sums per Month
+                                         │
+                            ┌────────────┴────────────┐
+                       Matches?                  Mismatch?
+                            │                         │
+                            ▼                         ▼
+                  VERIFIED Status             MISMATCH Status
+                                              (Log Anomaly)
+```
+
+### Service Function Signature (`internal/service/reconcile.go`):
+```go
+func (s *ReconcileService) ReconcileMonth(
+    ctx context.Context, 
+    companyID uuid.UUID, 
+    yearMonth string,
+) (ReconcileResult, error)
+```
+
+---
+
+## 3. Statutory Compliance Anomaly Engine (`analytics.*`)
+
+The compliance engine consists of seven analytical SQL views that identify potential statutory violations and accounting anomalies:
+
+### 3.1 GST Tax Mismatch View (`analytics.gst_tax_mismatch`)
+Identifies sales or purchase vouchers where intrastate transactions carry IGST or interstate transactions carry CGST/SGST by comparing `tally.ledgers.state` with company state.
+
+### 3.2 TDS Missing PAN Violations View (`analytics.tds_no_pan_violations`)
+Identifies party ledgers subject to TDS deductions under Indian Income Tax Act where TDS has been deducted or credited without a valid 10-character PAN card number on record (`vendor.pan IS NULL` or `'PANNOTAVAILABLE'`).
+
+### 3.3 Statutory Cash Threshold Violations View (`analytics.cash_threshold_violations`)
+Identifies daily cash payments or receipts per party in `tally.vouchers` exceeding the statutory cash transaction threshold (₹10,000 under Section 40A(3) of Income Tax Act).
+
+### 3.4 Structured Payments View (`analytics.structured_payments`)
+Identifies suspicious split cash transactions made to the same party within 3 days to bypass statutory cash limits.
+
+### 3.5 Related Party Proxies View (`analytics.related_party_proxies`)
+Identifies distinct vendor ledgers sharing identical street addresses, telephone numbers, or PAN numbers across the company's chart of accounts.
+
+### 3.6 Same-Day Reversals View (`analytics.same_day_reversals`)
+Identifies high-value debit/credit reversal vouchers created and cancelled on the exact same date.
+
+### 3.7 Benford's Law Check View (`analytics.benfords_law_check`)
+Analyzes leading digit frequency distribution across transactional vouchers to flag non-conforming transaction amount distributions.
+
+---
+
+## 4. Vertex AI LLM Audit Digest Agent (`internal/agent`)
+
+The platform integrates an automated AI Executive Digest generator using Google Go ADK v2 (`google.golang.org/adk/v2`) and Vertex AI Gemini (`gemini-3.6-flash`).
+
+```
+┌────────────────────────────────────────────────────────────────────────┐
+│                        AI AUDIT DIGEST ARCHITECTURE                    │
+│                                                                        │
+│   Analytics Anomaly Views  ──►  internal/handler/analytics.go          │
+│   (GST, TDS, Cash rules)                   │                           │
+│                                            ▼                           │
+│                                 Construct Audit Context                │
+│                                            │                           │
+│                                            ▼                           │
+│                                internal/agent/agent.go                 │
+│                                (ADK v2 / Vertex AI Gemini)             │
+│                                            │                           │
+│                                            ▼                           │
+│                                Structured Executive Audit              │
+│                                Digest (JSON / Markdown)                │
+└────────────────────────────────────────────────────────────────────────┘
+```
+
+### 4.1 ADK Agent Runner Implementation (`internal/agent/agent.go`)
+
+```go
+func (a *Agent) rebuildRunner() error {
+    adkAg, err := llmagent.New(llmagent.Config{
+        Name:        "CorporateAuditor",
+        Description: "Expert corporate accounting auditor agent",
+        Instruction: a.instructions,
+        Model:       a.client.model,
+        Tools:       a.tools,
+    })
+    if err != nil {
+        return fmt.Errorf("agent: failed to construct LLMAgent: %w", err)
+    }
+
+    r, err := runner.NewInMemory("business_data_view_agent", adkAg)
+    if err != nil {
+        return fmt.Errorf("agent: failed to construct Runner: %w", err)
+    }
+
+    a.adkAgent = adkAg
+    a.adkRunner = r
+    return nil
+}
+```
+
+### 4.2 Endpoint (`POST /api/v1/ai/digest`)
+* **Auth:** Bearer Token
+* **Behavior:** Queries compliance anomaly views for the tenant, passes structural anomaly data to `agent.Run()`, and returns an executive Markdown summary highlighting financial compliance risks, GST exposure, and recommended remediation steps.
+

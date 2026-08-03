@@ -316,14 +316,14 @@ CREATE TABLE tally.voucher_batch_allocations (
 );
 
 -- 4. Operational Integrity & Diagnostic Views
-CREATE OR REPLACE VIEW analytics.orphan_voucher_lines AS
+CREATE OR REPLACE VIEW analytics.orphan_voucher_lines WITH (security_invoker = true) AS
 SELECT vl.company_id, vl.voucher_guid, vl.ledger_guid, vl.ledger_name
 FROM tally.voucher_lines vl
 LEFT JOIN tally.ledgers l
   ON l.company_id = vl.company_id AND l.ledger_guid = vl.ledger_guid
 WHERE l.ledger_guid IS NULL;
 
-CREATE OR REPLACE VIEW analytics.unbalanced_vouchers AS
+CREATE OR REPLACE VIEW analytics.unbalanced_vouchers WITH (security_invoker = true) AS
 SELECT v.company_id, v.voucher_guid,
        SUM(CASE WHEN vl.side = 'debit' THEN vl.amount ELSE -vl.amount END) AS imbalance
 FROM tally.vouchers v

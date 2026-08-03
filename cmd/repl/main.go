@@ -23,7 +23,7 @@ func main() {
 	flag.Parse()
 
 	if *dsn == "" {
-		*dsn = "postgres://app_user:app_pass@localhost:5432/finance_platform?sslmode=disable"
+		log.Fatalf("FATAL: DATABASE_URL is not set and no -dsn flag was provided. Add DATABASE_URL to your .env file.")
 	}
 	if *companyID == "" {
 		fmt.Println("Warning: No -company flag provided. Using default zero UUID context.")

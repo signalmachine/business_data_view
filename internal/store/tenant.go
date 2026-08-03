@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"fmt"
-	"log"
 	"os"
 
 	"github.com/google/uuid"
@@ -36,10 +35,17 @@ func WithTenantTx(ctx context.Context, pool *pgxpool.Pool, companyID uuid.UUID, 
 // ValidateUserCompanyAccess checks if a user has authorized access to a company.
 // Dev/Demo mode bypass for uuid.Nil is ONLY allowed if ALLOW_DEV_ANONYMOUS or ALLOW_DEMO_MODE environment variable is explicitly set to "true".
 func ValidateUserCompanyAccess(ctx context.Context, db DBTX, userID, companyID uuid.UUID) (bool, error) {
+	if db == nil {
+		return false, fmt.Errorf("database connection is uninitialized")
+	}
 	if userID == uuid.Nil {
 		if os.Getenv("ALLOW_DEV_ANONYMOUS") == "true" || os.Getenv("ALLOW_DEMO_MODE") == "true" {
-			log.Printf("[SECURITY WARNING] Anonymous dev/demo bypass active for company %s", companyID)
-			return true, nil
+			var isDemo bool
+			err := db.QueryRow(ctx, `SELECT is_demo_visible FROM tally.companies WHERE company_id = $1 AND is_deleted = FALSE`, companyID).Scan(&isDemo)
+			if err != nil {
+				return false, nil
+			}
+			return isDemo, nil
 		}
 		return false, nil
 	}

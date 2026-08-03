@@ -2,9 +2,9 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
@@ -65,14 +65,19 @@ func IngestVoucher(ctx context.Context, db DBTX, companyID uuid.UUID, v tallywir
 		return "", fmt.Errorf("failed to query existing voucher: %w", err)
 	}
 
+	var metaBytes []byte
+	if len(v.Metadata) > 0 {
+		metaBytes, _ = json.Marshal(v.Metadata)
+	}
+
 	cmdTag, err := db.Exec(ctx, `
 		INSERT INTO tally.vouchers (
-			company_id, voucher_guid, data_source, alter_id, fiscal_year, voucher_number,
+			company_id, voucher_guid, data_source, metadata, alter_id, fiscal_year, voucher_number,
 			voucher_type, vch_date, party_ledger, party_ledger_guid, amount, narration, is_postdated, is_cancelled
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		ON CONFLICT (company_id, voucher_guid) DO UPDATE
-		SET data_source = EXCLUDED.data_source, alter_id = EXCLUDED.alter_id, fiscal_year = EXCLUDED.fiscal_year,
+		SET data_source = EXCLUDED.data_source, metadata = EXCLUDED.metadata, alter_id = EXCLUDED.alter_id, fiscal_year = EXCLUDED.fiscal_year,
 			voucher_number = EXCLUDED.voucher_number, voucher_type = EXCLUDED.voucher_type,
 			vch_date = EXCLUDED.vch_date, party_ledger = EXCLUDED.party_ledger,
 			party_ledger_guid = EXCLUDED.party_ledger_guid,
@@ -81,7 +86,7 @@ func IngestVoucher(ctx context.Context, db DBTX, companyID uuid.UUID, v tallywir
 			pulled_at = now()
 		WHERE (EXCLUDED.data_source = 'tally' AND EXCLUDED.alter_id > tally.vouchers.alter_id)
 		   OR (EXCLUDED.data_source != 'tally')
-	`, companyID, voucherGUID, dataSource, v.AlterID, v.FiscalYear, v.VoucherNumber,
+	`, companyID, voucherGUID, dataSource, metaBytes, v.AlterID, v.FiscalYear, v.VoucherNumber,
 		v.VoucherType, v.VchDate, v.PartyLedger, partyLedgerGUID, v.Amount, v.Narration, v.IsPostdated, v.IsCancelled)
 	if err != nil {
 		return "", fmt.Errorf("failed to upsert voucher: %w", err)
@@ -92,9 +97,9 @@ func IngestVoucher(ctx context.Context, db DBTX, companyID uuid.UUID, v tallywir
 	}
 
 	if hadPrev {
-		prevD, _, errPrev := apd.NewFromString(prev.Amount)
-		newD, _, errNew := apd.NewFromString(v.Amount)
-		if errPrev == nil && errNew == nil {
+		prevD, condPrev, errPrev := apd.NewFromString(prev.Amount)
+		newD, condNew, errNew := apd.NewFromString(v.Amount)
+		if errPrev == nil && !condPrev.Any() && errNew == nil && !condNew.Any() {
 			if prevD.Cmp(newD) != 0 {
 				if err := logAlteration(ctx, db, companyID, voucherGUID, prev.AlterID, v.AlterID, "amount", prev.Amount, v.Amount); err != nil {
 					return "", fmt.Errorf("failed to log voucher alteration: %w", err)
@@ -117,14 +122,15 @@ func IngestVoucher(ctx context.Context, db DBTX, companyID uuid.UUID, v tallywir
 	// Ensure double-entry balancing for the voucher prior to DB line insertion
 	var totalDebits, totalCredits apd.Decimal
 	apdCtx := apd.BaseContext.WithPrecision(34)
-	for _, l := range v.Lines {
-		dAmt, _, parseErr := apd.NewFromString(l.Amount)
-		if parseErr == nil {
-			if l.Side == "debit" {
-				_, _ = apdCtx.Add(&totalDebits, &totalDebits, dAmt)
-			} else {
-				_, _ = apdCtx.Add(&totalCredits, &totalCredits, dAmt)
-			}
+	for i, l := range v.Lines {
+		dAmt, condLine, parseErr := apd.NewFromString(l.Amount)
+		if parseErr != nil || condLine.Any() {
+			return "", fmt.Errorf("invalid decimal amount %q (cond: %v) on line %d: %w", l.Amount, condLine, i, parseErr)
+		}
+		if l.Side == "debit" {
+			_, _ = apdCtx.Add(&totalDebits, &totalDebits, dAmt)
+		} else {
+			_, _ = apdCtx.Add(&totalCredits, &totalCredits, dAmt)
 		}
 	}
 
@@ -132,37 +138,7 @@ func IngestVoucher(ctx context.Context, db DBTX, companyID uuid.UUID, v tallywir
 	_, _ = apdCtx.Sub(diff, &totalDebits, &totalCredits)
 
 	if !diff.IsZero() && len(v.Lines) > 0 {
-		extID := v.TallyGUID
-		if extID == "" {
-			extID = v.ExternalID
-		}
-		log.Printf("[Voucher Warning] Imbalanced voucher GUID %s (ExtID: %s) auto-balanced with synthetic line: diff=%s", voucherGUID, extID, diff.String())
-		partyName := strings.TrimSpace(v.PartyLedger)
-		if diff.Sign() < 0 {
-			// Debits < Credits: add missing Debit leg (e.g. Party Ledger)
-			if partyName == "" {
-				partyName = "Party Account"
-			}
-			absDiff := apd.New(0, 0)
-			absDiff.Abs(diff)
-			v.Lines = append(v.Lines, tallywire.LedgerLine{
-				LedgerName:       partyName,
-				Amount:           absDiff.String(),
-				IsDeemedPositive: true,
-				Side:             "debit",
-			})
-		} else {
-			// Debits > Credits: add missing Credit leg (e.g. Suspense Ledger)
-			if partyName == "" {
-				partyName = "Suspense Account"
-			}
-			v.Lines = append(v.Lines, tallywire.LedgerLine{
-				LedgerName:       partyName,
-				Amount:           diff.String(),
-				IsDeemedPositive: false,
-				Side:             "credit",
-			})
-		}
+		return "", fmt.Errorf("imbalanced voucher lines for GUID %s: debits %s != credits %s (diff: %s)", voucherGUID, totalDebits.String(), totalCredits.String(), diff.String())
 	}
 
 	lineRows := make([][]any, len(v.Lines))
@@ -185,9 +161,17 @@ func IngestVoucher(ctx context.Context, db DBTX, companyID uuid.UUID, v tallywir
 			lGUID = ResolveUUID(dataSource, fmt.Sprintf("line-%d", i+1))
 		}
 
-		dAmt, _, parseErr := apd.NewFromString(line.Amount)
-		if parseErr != nil {
-			return "", fmt.Errorf("invalid decimal amount %q on line %d: %w", line.Amount, i, parseErr)
+		if lineLedgerName != "" {
+			_, _ = db.Exec(ctx, `
+				INSERT INTO tally.ledgers (company_id, ledger_guid, data_source, name, parent_group)
+				VALUES ($1, $2, $3, $4, 'Suspense Accounts')
+				ON CONFLICT (company_id, ledger_guid) DO NOTHING
+			`, companyID, lGUID, dataSource, lineLedgerName)
+		}
+
+		dAmt, cond, parseErr := apd.NewFromString(line.Amount)
+		if parseErr != nil || cond.Any() {
+			return "", fmt.Errorf("invalid decimal amount %q (cond: %v) on line %d: %w", line.Amount, cond, i, parseErr)
 		}
 
 		lineRows[i] = []any{
@@ -218,8 +202,8 @@ func IngestVoucher(ctx context.Context, db DBTX, companyID uuid.UUID, v tallywir
 	for i, line := range v.Lines {
 		lineOrder := i + 1
 		for allocIdx, bill := range line.BillAllocations {
-			bAmt, _, parseErr := apd.NewFromString(bill.Amount)
-			if parseErr != nil {
+			bAmt, cond, parseErr := apd.NewFromString(bill.Amount)
+			if parseErr != nil || cond.Any() {
 				return "", fmt.Errorf("invalid decimal amount on bill allocation: %w", parseErr)
 			}
 			billRows = append(billRows, []any{
@@ -227,8 +211,8 @@ func IngestVoucher(ctx context.Context, db DBTX, companyID uuid.UUID, v tallywir
 			})
 		}
 		for _, cc := range line.CostCenters {
-			ccAmt, _, parseErr := apd.NewFromString(cc.Amount)
-			if parseErr != nil {
+			ccAmt, cond, parseErr := apd.NewFromString(cc.Amount)
+			if parseErr != nil || cond.Any() {
 				return "", fmt.Errorf("invalid decimal amount on cost center: %w", parseErr)
 			}
 			ccRows = append(ccRows, []any{
@@ -268,16 +252,16 @@ func IngestVoucher(ctx context.Context, db DBTX, companyID uuid.UUID, v tallywir
 	for invIdx, item := range v.InventoryLines {
 		invOrder := invIdx + 1
 		itemGUID := ResolveUUID(dataSource, item.ItemGUID)
-		bQty, _, err := apd.NewFromString(item.BilledQty)
-		if err != nil {
+		bQty, condB, err := apd.NewFromString(item.BilledQty)
+		if err != nil || condB.Any() {
 			return "", fmt.Errorf("invalid billed_qty %q on inventory line %d: %w", item.BilledQty, invIdx, err)
 		}
-		aQty, _, err := apd.NewFromString(item.ActualQty)
-		if err != nil {
+		aQty, condA, err := apd.NewFromString(item.ActualQty)
+		if err != nil || condA.Any() {
 			return "", fmt.Errorf("invalid actual_qty %q on inventory line %d: %w", item.ActualQty, invIdx, err)
 		}
-		amt, _, err := apd.NewFromString(item.Amount)
-		if err != nil {
+		amt, condAmt, err := apd.NewFromString(item.Amount)
+		if err != nil || condAmt.Any() {
 			return "", fmt.Errorf("invalid amount %q on inventory line %d: %w", item.Amount, invIdx, err)
 		}
 
@@ -286,16 +270,16 @@ func IngestVoucher(ctx context.Context, db DBTX, companyID uuid.UUID, v tallywir
 		})
 
 		for batchIdx, batch := range item.BatchAllocations {
-			batBQty, _, err := apd.NewFromString(batch.BilledQty)
-			if err != nil {
+			batBQty, condBB, err := apd.NewFromString(batch.BilledQty)
+			if err != nil || condBB.Any() {
 				return "", fmt.Errorf("invalid billed_qty %q on batch allocation %d of inventory line %d: %w", batch.BilledQty, batchIdx, invIdx, err)
 			}
-			batAQty, _, err := apd.NewFromString(batch.ActualQty)
-			if err != nil {
+			batAQty, condBA, err := apd.NewFromString(batch.ActualQty)
+			if err != nil || condBA.Any() {
 				return "", fmt.Errorf("invalid actual_qty %q on batch allocation %d of inventory line %d: %w", batch.ActualQty, batchIdx, invIdx, err)
 			}
-			batAmt, _, err := apd.NewFromString(batch.Amount)
-			if err != nil {
+			batAmt, condBAmt, err := apd.NewFromString(batch.Amount)
+			if err != nil || condBAmt.Any() {
 				return "", fmt.Errorf("invalid amount %q on batch allocation %d of inventory line %d: %w", batch.Amount, batchIdx, invIdx, err)
 			}
 			batchRows = append(batchRows, []any{

@@ -86,7 +86,9 @@ The testing strategy follows a tiered architecture to ensure financial data inte
 ### 8. `internal/agent` (Google Go ADK v2 Agent Runtime)
 * [agent_test.go](file:///d:/TALLY_PROJECTS/business_data_view/internal/agent/agent_test.go): `TestConfigFromEnv` verifies Vertex AI environment variable parsing, `TestNewClient_MissingConfigError` tests GCP project/location validation, `TestFunctionTool` verifies ADK v2 function tool construction with `agent.Context`, and `TestParseStructuredResponse` verifies JSON response parsing into domain structs.
 
-### 10. `cmd/server` (Cloud Core API & E2E Pipeline)
+### 9. `internal/handler` & `cmd/server` (Cloud Core API, Handler Modules & E2E Pipeline)
+* **Handler Modules (`internal/handler`)**: Domain-scoped HTTP handler packages (`health.go`, `auth.go`, `ingestion.go`, `reports.go`, `analytics.go`, `admin.go`).
+* **Test Forwarding Shims (`cmd/server/handlers.go`)**: Thin unexported shims in `package main` delegating to `internal/handler`, maintaining full compatibility for existing test call sites.
 * [server_test.go](file:///d:/TALLY_PROJECTS/business_data_view/cmd/server/server_test.go): Unit tests for HTTP request 401 Unauthorized, 400 Bad Request JSON payload validation, `TestHandleAIDigest_InvalidJSONPayload`, and AI digest fallback handler.
 * [server_e2e_test.go](file:///d:/TALLY_PROJECTS/business_data_view/cmd/server/server_e2e_test.go) (`//go:build e2e`): End-to-end HTTP pipeline test posting multi-source voucher payloads and asserting `200 OK` responses + store database persistence.
 

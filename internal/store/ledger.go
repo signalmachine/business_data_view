@@ -2,7 +2,7 @@ package store
 
 import (
 	"context"
-	"log"
+	"fmt"
 	"strings"
 
 	"business_data_view/internal/tallywire"
@@ -17,9 +17,6 @@ func IngestLedger(ctx context.Context, db DBTX, companyID uuid.UUID, l tallywire
 		dataSource = "tally"
 	}
 	rawID := l.TallyGUID
-	if rawID == "" {
-		rawID = l.ExternalID
-	}
 	if rawID == "" {
 		rawID = l.Name
 	}
@@ -62,7 +59,10 @@ func IngestStockItem(ctx context.Context, db DBTX, companyID uuid.UUID, s tallyw
 	}
 	rawID := s.TallyGUID
 	if rawID == "" {
-		rawID = s.ExternalID
+		rawID = s.Name
+	}
+	if rawID == "" {
+		return fmt.Errorf("missing stock item identifier (TallyGUID or Name)")
 	}
 	itemGUID := ResolveUUID(dataSource, rawID)
 
@@ -73,12 +73,10 @@ func IngestStockItem(ctx context.Context, db DBTX, companyID uuid.UUID, s tallyw
 		parts := strings.Fields(opBal)
 		if len(parts) > 0 {
 			dec, cond, err := apd.NewFromString(parts[0])
-			if err == nil && !cond.Any() {
-				opBal = dec.String()
-			} else {
-				log.Printf("[Stock Item Warning] Failed to parse opening balance '%s' for item %s: %v", s.OpeningBalance, s.Name, err)
-				opBal = parts[0]
+			if err != nil || cond.Any() {
+				return fmt.Errorf("failed to parse opening balance '%s' (cond: %v) for item %s: %w", s.OpeningBalance, cond, s.Name, err)
 			}
+			opBal = dec.String()
 		}
 	}
 
@@ -89,12 +87,10 @@ func IngestStockItem(ctx context.Context, db DBTX, companyID uuid.UUID, s tallyw
 		parts := strings.Fields(opVal)
 		if len(parts) > 0 {
 			dec, cond, err := apd.NewFromString(parts[0])
-			if err == nil && !cond.Any() {
-				opVal = dec.String()
-			} else {
-				log.Printf("[Stock Item Warning] Failed to parse opening value '%s' for item %s: %v", s.OpeningValue, s.Name, err)
-				opVal = parts[0]
+			if err != nil || cond.Any() {
+				return fmt.Errorf("failed to parse opening value '%s' (cond: %v) for item %s: %w", s.OpeningValue, cond, s.Name, err)
 			}
+			opVal = dec.String()
 		}
 	}
 
@@ -108,7 +104,7 @@ func IngestStockItem(ctx context.Context, db DBTX, companyID uuid.UUID, s tallyw
 			base_units = EXCLUDED.base_units, alter_id = EXCLUDED.alter_id,
 			opening_balance = EXCLUDED.opening_balance, opening_value = EXCLUDED.opening_value,
 			is_deleted = FALSE, deleted_at = NULL
-		WHERE EXCLUDED.alter_id > tally.stock_items.alter_id
+		WHERE EXCLUDED.alter_id > tally.stock_items.alter_id OR EXCLUDED.alter_id = 0
 	`, companyID, itemGUID, s.AlterID, s.Name, s.ParentGroup, s.BaseUnits, opBal, opVal)
 	return err
 }
@@ -118,7 +114,14 @@ func IngestGroup(ctx context.Context, db DBTX, companyID uuid.UUID, g tallywire.
 	if dataSource == "" {
 		dataSource = "tally"
 	}
-	groupGUID := ResolveUUID(dataSource, g.TallyGUID)
+	rawID := g.TallyGUID
+	if rawID == "" {
+		rawID = g.Name
+	}
+	if rawID == "" {
+		return fmt.Errorf("missing group identifier (TallyGUID or Name)")
+	}
+	groupGUID := ResolveUUID(dataSource, rawID)
 	_, err := db.Exec(ctx, `
 		INSERT INTO tally.groups (
 			company_id, group_guid, alter_id, name, parent, primary_group, is_revenue
@@ -128,7 +131,7 @@ func IngestGroup(ctx context.Context, db DBTX, companyID uuid.UUID, g tallywire.
 		SET name = EXCLUDED.name, parent = EXCLUDED.parent, primary_group = EXCLUDED.primary_group,
 			is_revenue = EXCLUDED.is_revenue, alter_id = EXCLUDED.alter_id,
 			is_deleted = FALSE, deleted_at = NULL
-		WHERE EXCLUDED.alter_id > tally.groups.alter_id
+		WHERE EXCLUDED.alter_id > tally.groups.alter_id OR EXCLUDED.alter_id = 0
 	`, companyID, groupGUID, g.AlterID, g.Name, g.Parent, g.PrimaryGroup, g.IsRevenue)
 	return err
 }
@@ -138,7 +141,14 @@ func IngestGodown(ctx context.Context, db DBTX, companyID uuid.UUID, godown tall
 	if dataSource == "" {
 		dataSource = "tally"
 	}
-	godownGUID := ResolveUUID(dataSource, godown.TallyGUID)
+	rawID := godown.TallyGUID
+	if rawID == "" {
+		rawID = godown.Name
+	}
+	if rawID == "" {
+		return fmt.Errorf("missing godown identifier (TallyGUID or Name)")
+	}
+	godownGUID := ResolveUUID(dataSource, rawID)
 	_, err := db.Exec(ctx, `
 		INSERT INTO tally.godowns (
 			company_id, godown_guid, alter_id, name, parent
@@ -147,7 +157,7 @@ func IngestGodown(ctx context.Context, db DBTX, companyID uuid.UUID, godown tall
 		ON CONFLICT (company_id, godown_guid) DO UPDATE
 		SET name = EXCLUDED.name, parent = EXCLUDED.parent, alter_id = EXCLUDED.alter_id,
 			is_deleted = FALSE, deleted_at = NULL
-		WHERE EXCLUDED.alter_id > tally.godowns.alter_id
+		WHERE EXCLUDED.alter_id > tally.godowns.alter_id OR EXCLUDED.alter_id = 0
 	`, companyID, godownGUID, godown.AlterID, godown.Name, godown.Parent)
 	return err
 }

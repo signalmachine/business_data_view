@@ -168,6 +168,7 @@ func handleCreateConnectorKey(args []string) {
 
 	var targetCompanyID uuid.UUID
 	var companyFound bool
+	var ownerID uuid.UUID
 	if *companyIDFlag != "" {
 		parsed, err := uuid.Parse(*companyIDFlag)
 		if err != nil {
@@ -175,8 +176,8 @@ func handleCreateConnectorKey(args []string) {
 		}
 		targetCompanyID = parsed
 		companyFound = true
+		_ = pool.QueryRow(ctx, `SELECT owner_user_id FROM tally.companies WHERE company_id = $1`, targetCompanyID).Scan(&ownerID)
 	} else {
-		var ownerID uuid.UUID
 		if *emailFlag != "" {
 			err := pool.QueryRow(ctx, `SELECT id FROM tally.users WHERE email = $1`, *emailFlag).Scan(&ownerID)
 			if err != nil {
@@ -214,11 +215,19 @@ func handleCreateConnectorKey(args []string) {
 		compIDArg = nil
 	}
 
+	var userIDArg any
+	if ownerID != uuid.Nil {
+		userIDArg = ownerID
+	}
+
 	_, err := pool.Exec(ctx, `
-		INSERT INTO tally.connector_credentials (hashed_key, company_id, is_active, created_at)
-		VALUES ($1, $2, TRUE, now())
-		ON CONFLICT (hashed_key) DO UPDATE SET is_active = TRUE
-	`, keyHash, compIDArg)
+		INSERT INTO tally.connector_credentials (hashed_key, company_id, user_id, is_active, created_at)
+		VALUES ($1, $2, $3, TRUE, now())
+		ON CONFLICT (hashed_key) DO UPDATE SET 
+			company_id = EXCLUDED.company_id,
+			user_id = COALESCE(EXCLUDED.user_id, tally.connector_credentials.user_id),
+			is_active = TRUE
+	`, keyHash, compIDArg, userIDArg)
 
 	if err != nil {
 		log.Fatalf("FATAL: Failed to store connector credential: %v", err)

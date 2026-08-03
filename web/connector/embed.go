@@ -2,9 +2,9 @@ package connectorui
 
 import (
 	"embed"
+	"fmt"
 	"io/fs"
 	"net/http"
-	"os"
 )
 
 //go:embed all:dist
@@ -14,13 +14,7 @@ var dist embed.FS
 func FS() http.FileSystem {
 	sub, err := fs.Sub(dist, "dist")
 	if err != nil {
-		return http.Dir("web/connector/dist")
+		panic(fmt.Sprintf("embedded connector UI dist directory unavailable: %v", err))
 	}
 	return http.FS(sub)
-}
-
-type osDirFS string
-
-func (dir osDirFS) Open(name string) (fs.File, error) {
-	return os.Open(string(dir))
 }

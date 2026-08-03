@@ -13,15 +13,18 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"business_data_view/migrations"
 	"business_data_view/internal/store"
 	"business_data_view/internal/tallywire"
 	"business_data_view/internal/tallyxml"
 	"github.com/cockroachdb/apd/v3"
+	"github.com/golang-migrate/migrate/v4"
+	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5"
+	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -78,7 +81,7 @@ func TestLiveTally_ComprehensiveSync(t *testing.T) {
 
 	// 3. Scenario 1: Clean Database Reset & Initial Ingestion
 	t.Run("Scenario_1_CleanDatabaseResetAndFullSync", func(t *testing.T) {
-		resetDatabaseSchemas(t, pool)
+		resetDatabaseSchemas(t, pool, dbDSN)
 
 		// Discover open Tally companies
 		companies, err := discoverTallyCompanies(ctx, tallyURL)
@@ -155,7 +158,10 @@ func TestLiveTally_ComprehensiveSync(t *testing.T) {
 			diff.Abs(diff)
 
 			// Threshold < 0.01 (zero paisa difference)
-			threshold, _, _ := apd.NewFromString("0.01")
+			threshold, cond, err := apd.NewFromString("0.01")
+			if err != nil || cond.Any() {
+				t.Fatalf("failed to parse threshold decimal: err=%v, cond=%v", err, cond)
+			}
 			if diff.Cmp(threshold) >= 0 {
 				t.Errorf("[Trial Balance Mismatch]: Ledger %q | Tally: %s | PostgreSQL: %s | Diff: %s", ledgerName, tallyBal, pgBal, diff)
 				discrepancies++
@@ -270,7 +276,33 @@ func isTallyAvailable(ctx context.Context, tallyURL string) bool {
 	return resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusBadRequest
 }
 
-func resetDatabaseSchemas(t *testing.T, pool *pgxpool.Pool) {
+func runMigrations(migratorDSN string) error {
+	mDSN := migratorDSN
+	if strings.HasPrefix(mDSN, "postgres://") {
+		mDSN = "pgx5://" + strings.TrimPrefix(mDSN, "postgres://")
+	} else if strings.HasPrefix(mDSN, "postgresql://") {
+		mDSN = "pgx5://" + strings.TrimPrefix(mDSN, "postgresql://")
+	}
+	d, err := iofs.New(migrations.FS, ".")
+	if err != nil {
+		return fmt.Errorf("failed to create iofs migration source: %w", err)
+	}
+	m, err := migrate.NewWithSourceInstance("iofs", d, mDSN)
+	if err != nil {
+		return fmt.Errorf("failed to create migrator instance: %w", err)
+	}
+	defer m.Close()
+
+	if err := m.Up(); err != nil && err != migrate.ErrNoChange {
+		return fmt.Errorf("failed to run database up migrations: %w", err)
+	}
+	return nil
+}
+
+func resetDatabaseSchemas(t *testing.T, pool *pgxpool.Pool, dbDSN string) {
+	if err := runMigrations(dbDSN); err != nil {
+		t.Fatalf("Failed to run database migrations: %v", err)
+	}
 	ctx := context.Background()
 	_, err := pool.Exec(ctx, `
 		TRUNCATE TABLE tally.vouchers CASCADE;
@@ -286,7 +318,7 @@ func resetDatabaseSchemas(t *testing.T, pool *pgxpool.Pool) {
 	if err != nil {
 		t.Fatalf("Failed to reset database tables: %v", err)
 	}
-	t.Log("[Database]: Truncated all tables in tally schema.")
+	t.Log("[Database]: Migrated and truncated all tables in tally schema.")
 }
 
 func discoverTallyCompanies(ctx context.Context, tallyURL string) ([]tallyxml.DiscoveredCompany, error) {
@@ -628,8 +660,8 @@ func fetchTallyTrialBalance(ctx context.Context, tallyURL, companyName string) (
 		if err != nil {
 			continue
 		}
-		d, _, err := apd.NewFromString(balStr)
-		if err != nil {
+		d, cond, err := apd.NewFromString(balStr)
+		if err != nil || cond.Any() {
 			continue
 		}
 		result[name] = d
@@ -641,9 +673,9 @@ func fetchPostgresTrialBalance(ctx context.Context, pool *pgxpool.Pool, companyI
 	rows, err := pool.Query(ctx, `
 		SELECT 
 			l.name,
-			l.opening_balance,
-			COALESCE(SUM(CASE WHEN vl.side = 'debit' THEN vl.amount ELSE 0 END), 0) AS total_debit,
-			COALESCE(SUM(CASE WHEN vl.side = 'credit' THEN vl.amount ELSE 0 END), 0) AS total_credit
+			l.opening_balance::text,
+			COALESCE(SUM(CASE WHEN vl.side = 'debit' THEN vl.amount ELSE 0 END), 0)::text AS total_debit,
+			COALESCE(SUM(CASE WHEN vl.side = 'credit' THEN vl.amount ELSE 0 END), 0)::text AS total_credit
 		FROM tally.ledgers l
 		LEFT JOIN tally.voucher_lines vl ON l.company_id = vl.company_id AND (l.ledger_guid = vl.ledger_guid OR l.name = vl.ledger_name)
 		LEFT JOIN tally.vouchers v ON vl.company_id = v.company_id AND vl.voucher_guid = v.voucher_guid AND NOT v.is_deleted AND NOT v.is_cancelled AND NOT v.is_optional
@@ -659,20 +691,32 @@ func fetchPostgresTrialBalance(ctx context.Context, pool *pgxpool.Pool, companyI
 	apdCtx := apd.BaseContext.WithPrecision(34)
 
 	for rows.Next() {
-		var name string
-		var opBalNum, debNum, credNum float64
-		if err := rows.Scan(&name, &opBalNum, &debNum, &credNum); err != nil {
+		var name, opBalStr, debStr, credStr string
+		if err := rows.Scan(&name, &opBalStr, &debStr, &credStr); err != nil {
 			return nil, err
 		}
 
-		opBal, _, _ := apd.NewFromString(strconv.FormatFloat(opBalNum, 'f', 10, 64))
-		totalDebit, _, _ := apd.NewFromString(strconv.FormatFloat(debNum, 'f', 10, 64))
-		totalCredit, _, _ := apd.NewFromString(strconv.FormatFloat(credNum, 'f', 10, 64))
+		opBal, cond1, err1 := apd.NewFromString(opBalStr)
+		if err1 != nil || cond1.Any() {
+			return nil, fmt.Errorf("invalid opening_balance decimal for ledger %s: %v", name, err1)
+		}
+		totalDebit, cond2, err2 := apd.NewFromString(debStr)
+		if err2 != nil || cond2.Any() {
+			return nil, fmt.Errorf("invalid total_debit decimal for ledger %s: %v", name, err2)
+		}
+		totalCredit, cond3, err3 := apd.NewFromString(credStr)
+		if err3 != nil || cond3.Any() {
+			return nil, fmt.Errorf("invalid total_credit decimal for ledger %s: %v", name, err3)
+		}
 
 		// Closing = Opening + Debit - Credit
 		closing := apd.New(0, 0)
-		_, _ = apdCtx.Add(closing, opBal, totalDebit)
-		_, _ = apdCtx.Sub(closing, closing, totalCredit)
+		if cond, err := apdCtx.Add(closing, opBal, totalDebit); err != nil || cond.Any() {
+			return nil, fmt.Errorf("arithmetic error adding debit balance for %s: %v", name, err)
+		}
+		if cond, err := apdCtx.Sub(closing, closing, totalCredit); err != nil || cond.Any() {
+			return nil, fmt.Errorf("arithmetic error subtracting credit balance for %s: %v", name, err)
+		}
 
 		result[name] = closing
 	}

@@ -38,12 +38,16 @@
     let cursors = $state<any[]>([]);
 
     async function loadData() {
-        const [st, cur] = await Promise.all([
-            fetchConnectorStatus(),
-            fetchCursors()
-        ]);
-        if (st) status = st;
-        if (cur && Array.isArray(cur)) cursors = cur;
+        try {
+            const [st, cur] = await Promise.all([
+                fetchConnectorStatus(),
+                fetchCursors()
+            ]);
+            if (st) status = st;
+            if (cur && Array.isArray(cur)) cursors = cur;
+        } catch (err: any) {
+            console.error('[Connector UI Status Sync Error]:', err);
+        }
     }
 
     onMount(() => {

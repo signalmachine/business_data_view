@@ -1,0 +1,3 @@
+-- 0007_security_and_scoping.up.sql
+ALTER TABLE tally.companies ADD COLUMN IF NOT EXISTS is_demo_visible BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE tally.users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;

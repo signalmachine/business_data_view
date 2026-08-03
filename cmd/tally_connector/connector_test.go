@@ -53,3 +53,13 @@ func TestGetTargetCompanyNames_FallbackDefault(t *testing.T) {
 		t.Errorf("getTargetCompanyNames() = %v, want empty slice", names)
 	}
 }
+
+func TestGetTargetCompanyNames_EmptyDiscovered(t *testing.T) {
+	_ = os.Unsetenv("TALLY_COMPANY_NAME")
+
+	names := getTargetCompanyNames(nil)
+	if len(names) != 0 {
+		t.Errorf("expected empty slice for nil discovered companies, got %v", names)
+	}
+}
+

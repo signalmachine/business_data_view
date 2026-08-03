@@ -12,8 +12,8 @@ import (
 
 // BuildStripeChargeVoucher builds a balanced Sales voucher for a Stripe charge event.
 func BuildStripeChargeVoucher(chargeID, dateISO, grossAmtStr, customerName string) (tallywire.VoucherEntry, error) {
-	grossAmt, _, err := apd.NewFromString(grossAmtStr)
-	if err != nil {
+	grossAmt, cond, err := apd.NewFromString(grossAmtStr)
+	if err != nil || cond.Any() {
 		return tallywire.VoucherEntry{}, fmt.Errorf("invalid gross amount: %w", err)
 	}
 
@@ -69,22 +69,22 @@ func BuildStripeChargeVoucher(chargeID, dateISO, grossAmtStr, customerName strin
 
 // BuildShopifyOrderVoucher builds a balanced Sales voucher for a Shopify order.
 func BuildShopifyOrderVoucher(orderID, dateISO, productSubtotalStr, shippingStr, taxStr string) (tallywire.VoucherEntry, error) {
-	pSub, _, err := apd.NewFromString(productSubtotalStr)
-	if err != nil {
+	pSub, condP, err := apd.NewFromString(productSubtotalStr)
+	if err != nil || condP.Any() {
 		return tallywire.VoucherEntry{}, fmt.Errorf("invalid product subtotal: %w", err)
 	}
 	if shippingStr == "" {
 		shippingStr = "0"
 	}
-	ship, _, err := apd.NewFromString(shippingStr)
-	if err != nil {
+	ship, condS, err := apd.NewFromString(shippingStr)
+	if err != nil || condS.Any() {
 		return tallywire.VoucherEntry{}, fmt.Errorf("invalid shipping amount: %w", err)
 	}
 	if taxStr == "" {
 		taxStr = "0"
 	}
-	tax, _, err := apd.NewFromString(taxStr)
-	if err != nil {
+	tax, condT, err := apd.NewFromString(taxStr)
+	if err != nil || condT.Any() {
 		return tallywire.VoucherEntry{}, fmt.Errorf("invalid tax amount: %w", err)
 	}
 
@@ -162,8 +162,8 @@ func BuildShopifyOrderVoucher(orderID, dateISO, productSubtotalStr, shippingStr,
 
 // BuildBankFeedVoucher builds a balanced Receipt/Payment voucher for bank transactions.
 func BuildBankFeedVoucher(txID, dateISO, amountStr, side, bankLedgerName, partyLedgerName string) (tallywire.VoucherEntry, error) {
-	amt, _, err := apd.NewFromString(amountStr)
-	if err != nil {
+	amt, cond, err := apd.NewFromString(amountStr)
+	if err != nil || cond.Any() {
 		return tallywire.VoucherEntry{}, fmt.Errorf("invalid bank amount: %w", err)
 	}
 
@@ -181,7 +181,13 @@ func BuildBankFeedVoucher(txID, dateISO, amountStr, side, bankLedgerName, partyL
 	if partyLedgerName == "" {
 		partyLedgerName = "Suspense Account"
 	}
-	partyGUID := store.ResolveUUID("bank_feed", partyLedgerName).String()
+	// Use canonical 'tally' domain namespace for platform fallback ledgers
+	var partyGUID string
+	if partyLedgerName == "Suspense Account" || partyLedgerName == "Party Account" {
+		partyGUID = store.ResolveUUID("tally", partyLedgerName).String()
+	} else {
+		partyGUID = store.ResolveUUID("bank_feed", partyLedgerName).String()
+	}
 
 	var lines []tallywire.LedgerLine
 	if vType == "Receipt" {
@@ -215,4 +221,10 @@ func BuildBankFeedVoucher(txID, dateISO, amountStr, side, bankLedgerName, partyL
 		Lines: lines,
 	}
 	return v, nil
+}
+
+// ConvertCentsToDecimalString converts integer minor units (cents/paisa) into exact decimal format (e.g. 1050 cents -> "10.50").
+func ConvertCentsToDecimalString(cents int64) string {
+	d := apd.New(cents, -2)
+	return d.Text('f')
 }

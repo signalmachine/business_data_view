@@ -87,6 +87,7 @@ business_data_view/
 │   └── connector/                 # Desktop Connector Control Panel (Vite SPA embedded in tally_connector.exe)
 ├── examples/                      # Architecture & integration helper examples
 ├── scripts/                       # Operational, verification, & database diagnostic scripts
+│   ├── check_tally_stats.go       # Comprehensive PostgreSQL Tally data statistics report generator
 │   ├── check_db_queries.go        # Database table counts & views diagnostic script
 │   ├── check_ledger_guids.go      # Ledger GUID matching & mapping verification script
 │   └── check_voucher_lines.go     # Voucher lines sampling & debit/credit side verification script

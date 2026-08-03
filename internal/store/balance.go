@@ -18,9 +18,9 @@ func ValidateDoubleEntry(entries []tallywire.LedgerLine) error {
 	ctx := apd.BaseContext.WithPrecision(34)
 
 	for i, entry := range entries {
-		amt, _, err := apd.NewFromString(entry.Amount)
-		if err != nil {
-			return fmt.Errorf("invalid decimal amount %q on line %d: %w", entry.Amount, i, err)
+		amt, cond, err := apd.NewFromString(entry.Amount)
+		if err != nil || cond.Any() {
+			return fmt.Errorf("invalid decimal amount %q (cond: %v) on line %d: %w", entry.Amount, cond, i, err)
 		}
 		
 		side := strings.ToLower(strings.TrimSpace(entry.Side))

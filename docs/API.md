@@ -213,16 +213,24 @@ When `ALLOW_DEMO_MODE=true` is set on the Cloud Core server:
 - **Endpoint:** `GET /api/v1/reports/trial-balance?company_id={uuid}`
 - **Response (200 OK):**
 ```json
-[
-  {
-    "ledger_name": "HDFC Bank Checking",
-    "parent_group": "Bank Accounts",
-    "opening_balance": "50000.00",
-    "total_debit": "150000.00",
-    "total_credit": "45000.00",
-    "closing_balance": "155000.00"
-  }
-]
+{
+  "nodes": [
+    {
+      "id": "HDFC Bank Checking",
+      "name": "HDFC Bank Checking",
+      "parent": "Bank Accounts",
+      "is_ledger": true,
+      "opening_balance": 50000.00,
+      "opening_type": "Dr",
+      "debit_total": 150000.00,
+      "credit_total": 45000.00,
+      "closing_balance": 155000.00,
+      "closing_type": "Dr"
+    }
+  ],
+  "total_debit": 150000.00,
+  "total_credit": 150000.00
+}
 ```
 
 ---
@@ -231,14 +239,30 @@ When `ALLOW_DEMO_MODE=true` is set on the Cloud Core server:
 - **Endpoint:** `GET /api/v1/reports/pnl?company_id={uuid}`
 - **Response (200 OK):**
 ```json
-[
-  {
-    "ledger_name": "Sales Revenue - Domestic",
-    "parent_group": "Sales Accounts",
-    "primary_group": "Sales Accounts",
-    "net_amount": "-200000.00"
-  }
-]
+{
+  "sales_revenue": {
+    "section_name": "Sales & Revenue",
+    "total": 200000.00,
+    "items": [
+      {
+        "name": "Sales Revenue - Domestic",
+        "amount": 200000.00
+      }
+    ]
+  },
+  "cost_of_goods_sold": {
+    "section_name": "Cost of Goods Sold & Direct Expenses",
+    "total": 50000.00,
+    "items": []
+  },
+  "gross_profit": 150000.00,
+  "indirect_expenses": {
+    "section_name": "Indirect Expenses",
+    "total": 20000.00,
+    "items": []
+  },
+  "net_profit": 130000.00
+}
 ```
 
 ---
@@ -247,14 +271,18 @@ When `ALLOW_DEMO_MODE=true` is set on the Cloud Core server:
 - **Endpoint:** `GET /api/v1/reports/balance-sheet?company_id={uuid}`
 - **Response (200 OK):**
 ```json
-[
-  {
-    "ledger_name": "HDFC Bank Checking",
-    "parent_group": "Bank Accounts",
-    "primary_group": "Bank Accounts",
-    "closing_balance": "155000.00"
-  }
-]
+{
+  "assets": [
+    {
+      "name": "HDFC Bank Checking",
+      "amount": 155000.00
+    }
+  ],
+  "total_assets": 155000.00,
+  "liabilities": [],
+  "total_liabilities": 0.00,
+  "working_capital": 155000.00
+}
 ```
 
 ---

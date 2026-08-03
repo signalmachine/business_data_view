@@ -79,6 +79,8 @@ func (s *Shell) executeCommand(input string) {
 		s.cmdTrialBalance(ctx)
 	case "outliers":
 		s.cmdOutliers(ctx)
+	case "connector-health":
+		s.cmdConnectorHealth(ctx)
 	case "query":
 		s.cmdAdhocQuery(ctx, strings.Join(args, " "))
 	default:
@@ -87,17 +89,15 @@ func (s *Shell) executeCommand(input string) {
 }
 
 func (s *Shell) cmdCompanyList(ctx context.Context) {
-	var rows pgx.Rows
-	var err error
-	if s.companyID != uuid.Nil {
-		rows, err = s.pool.Query(ctx, `
-			SELECT company_id, display_name, tally_guid 
-			FROM tally.companies 
-			WHERE owner_user_id = (SELECT owner_user_id FROM tally.companies WHERE company_id = $1)
-		`, s.companyID)
-	} else {
-		rows, err = s.pool.Query(ctx, `SELECT company_id, display_name, tally_guid FROM tally.companies`)
+	if s.companyID == uuid.Nil {
+		fmt.Println("No active company context set. Use 'use <company_id>' to select a company context first.")
+		return
 	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT company_id, display_name, tally_guid 
+		FROM tally.companies 
+		WHERE owner_user_id = (SELECT owner_user_id FROM tally.companies WHERE company_id = $1)
+	`, s.companyID)
 	if err != nil {
 		fmt.Printf("Error listing companies: %v\n", err)
 		return
@@ -140,13 +140,30 @@ func (s *Shell) cmdTrialBalance(ctx context.Context) {
 				return err
 			}
 
-			open, _, _ := apd.NewFromString(openStr)
-			deb, _, _ := apd.NewFromString(debStr)
-			cred, _, _ := apd.NewFromString(credStr)
-			closeBal, _, _ := apd.NewFromString(closeBalStr)
+			open, condOpen, errOpen := apd.NewFromString(openStr)
+			deb, condDeb, errDeb := apd.NewFromString(debStr)
+			cred, condCred, errCred := apd.NewFromString(credStr)
+			closeBal, condClose, errClose := apd.NewFromString(closeBalStr)
+
+			openVal := openStr
+			if errOpen == nil && !condOpen.Any() {
+				openVal = open.String()
+			}
+			debVal := debStr
+			if errDeb == nil && !condDeb.Any() {
+				debVal = deb.String()
+			}
+			credVal := credStr
+			if errCred == nil && !condCred.Any() {
+				credVal = cred.String()
+			}
+			closeVal := closeBalStr
+			if errClose == nil && !condClose.Any() {
+				closeVal = closeBal.String()
+			}
 
 			fmt.Printf("%-30.30s | %-20.20s | %12s | %12s | %12s | %12s\n", 
-				name, group, open.String(), deb.String(), cred.String(), closeBal.String())
+				name, group, openVal, debVal, credVal, closeVal)
 		}
 		return rows.Err()
 	})
@@ -277,11 +294,48 @@ func (s *Shell) cmdAdhocQuery(ctx context.Context, sqlQuery string) {
 	}
 }
 
+func (s *Shell) cmdConnectorHealth(ctx context.Context) {
+	if s.companyID == uuid.Nil {
+		fmt.Println("No active company context set.")
+		return
+	}
+	err := store.WithTenantTx(ctx, s.pool, s.companyID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT 
+				COALESCE(display_name, 'Pending Discovery'), 
+				COALESCE(connector_label, 'Unlabeled'), 
+				health_status, 
+				COALESCE(last_synced_at::text, 'Never')
+			FROM analytics.connector_health
+		`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+
+		fmt.Printf("%-30s | %-20s | %-18s | %-20s\n", "Company Name", "Connector Label", "Health Status", "Last Synced At")
+		fmt.Println(strings.Repeat("-", 95))
+
+		for rows.Next() {
+			var compName, label, status, lastSynced string
+			if err := rows.Scan(&compName, &label, &status, &lastSynced); err != nil {
+				return err
+			}
+			fmt.Printf("%-30.30s | %-20.20s | %-18s | %-20s\n", compName, label, status, lastSynced)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		fmt.Printf("Connector health query error: %v\n", err)
+	}
+}
+
 func (s *Shell) printHelp() {
 	fmt.Println("Available commands:")
-	fmt.Println("  company list     List registered companies")
-	fmt.Println("  trial-balance    Print the current trial balance")
-	fmt.Println("  outliers         List cash threshold warnings")
-	fmt.Println("  query <SQL>      Execute raw read-only SELECT or WITH SQL query")
-	fmt.Println("  exit             Quit shell")
+	fmt.Println("  company list      List registered companies")
+	fmt.Println("  trial-balance     Print the current trial balance")
+	fmt.Println("  outliers          List cash threshold warnings")
+	fmt.Println("  connector-health  Display multi-connector sync health status")
+	fmt.Println("  query <SQL>       Execute raw read-only SELECT or WITH SQL query")
+	fmt.Println("  exit              Quit shell")
 }

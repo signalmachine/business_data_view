@@ -1,3 +1,4 @@
+import { base } from '$app/paths';
 import type {
     Company,
     TrialBalanceNode,
@@ -40,7 +41,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
         if (response.status === 401 && typeof window !== 'undefined') {
             localStorage.removeItem('jwt_token');
             if (!window.location.pathname.endsWith('/login')) {
-                window.location.href = '/app/login';
+                window.location.href = `${base}/login`;
             }
         }
         let errorMsg = `HTTP ${response.status}: ${response.statusText}`;

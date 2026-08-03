@@ -335,3 +335,23 @@ button, input, select, textarea {
     0% { background-position: 200% 0; }
     100% { background-position: -200% 0; }
 }
+
+/* Print Styles for Financial Statement Documents */
+@media print {
+    .no-print, header, nav, .sidebar, .top-header, .demo-mode-banner {
+        display: none !important;
+    }
+    body {
+        background-color: #ffffff !important;
+        color: #000000 !important;
+    }
+    .main-content, .page-container {
+        padding: 0 !important;
+        margin: 0 !important;
+    }
+    .panel {
+        box-shadow: none !important;
+        border: 1px solid #cbd5e1 !important;
+    }
+}
+

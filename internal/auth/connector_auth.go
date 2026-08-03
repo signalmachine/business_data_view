@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"sync"
@@ -20,6 +21,7 @@ const CompanyIDKey contextKey = "company_id"
 
 type keyCacheItem struct {
 	companyID uuid.UUID
+	userID    uuid.UUID
 	expiry    time.Time
 }
 
@@ -46,7 +48,9 @@ func ConnectorAuthMiddleware(pool *pgxpool.Pool) func(http.Handler) http.Handler
 			if itemVal, ok := keyCache.Load(hashedKey); ok {
 				item := itemVal.(keyCacheItem)
 				if time.Now().Before(item.expiry) {
-					ctx := context.WithValue(r.Context(), CompanyIDKey, item.companyID)
+					targetCompID := resolveCompanyID(r.Context(), pool, r, item.companyID, item.userID)
+					ctx := context.WithValue(r.Context(), CompanyIDKey, targetCompID)
+					ctx = context.WithValue(ctx, UserIDKey, item.userID)
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
@@ -57,11 +61,12 @@ func ConnectorAuthMiddleware(pool *pgxpool.Pool) func(http.Handler) http.Handler
 				return
 			}
 
-			var companyID uuid.UUID
+			var companyID, userID uuid.NullUUID
+			var expiresAt *time.Time
 			err := pool.QueryRow(r.Context(), `
-				SELECT company_id FROM tally.connector_credentials 
+				SELECT company_id, user_id, expires_at FROM tally.connector_credentials 
 				WHERE hashed_key = $1 AND is_active = TRUE
-			`, hashedKey).Scan(&companyID)
+			`, hashedKey).Scan(&companyID, &userID, &expiresAt)
 
 			if errors.Is(err, pgx.ErrNoRows) {
 				http.Error(w, "Unauthorized: invalid API key", http.StatusUnauthorized)
@@ -71,13 +76,84 @@ func ConnectorAuthMiddleware(pool *pgxpool.Pool) func(http.Handler) http.Handler
 				return
 			}
 
+			if expiresAt != nil && time.Now().After(*expiresAt) {
+				LogCredentialEvent(r.Context(), pool, hashedKey, "expired", nil)
+				http.Error(w, "Unauthorized: connector credential expired", http.StatusUnauthorized)
+				return
+			}
+
+			compUUID := uuid.Nil
+			if companyID.Valid {
+				compUUID = companyID.UUID
+			}
+			usrUUID := uuid.Nil
+			if userID.Valid {
+				usrUUID = userID.UUID
+			}
+
+			targetCompID := resolveCompanyID(r.Context(), pool, r, compUUID, usrUUID)
+
+			eventType := "authenticated"
+			if targetCompID == uuid.Nil {
+				eventType = "first_connected"
+			}
+			LogCredentialEvent(r.Context(), pool, hashedKey, eventType, nil)
+
 			keyCache.Store(hashedKey, keyCacheItem{
-				companyID: companyID,
+				companyID: compUUID,
+				userID:    usrUUID,
 				expiry:    time.Now().Add(60 * time.Second),
 			})
 
-			ctx := context.WithValue(r.Context(), CompanyIDKey, companyID)
+			ctx := context.WithValue(r.Context(), CompanyIDKey, targetCompID)
+			ctx = context.WithValue(ctx, UserIDKey, usrUUID)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+func resolveCompanyID(ctx context.Context, pool *pgxpool.Pool, r *http.Request, defaultCompID, userID uuid.UUID) uuid.UUID {
+	if pool == nil || userID == uuid.Nil {
+		return defaultCompID
+	}
+	companyIDHeader := r.Header.Get("X-Company-ID")
+	if companyIDHeader != "" {
+		if parsed, err := uuid.Parse(companyIDHeader); err == nil {
+			var count int
+			_ = pool.QueryRow(ctx, `
+				SELECT COUNT(*) FROM tally.companies 
+				WHERE company_id = $1 AND owner_user_id = $2 AND is_deleted = FALSE
+			`, parsed, userID).Scan(&count)
+			if count > 0 {
+				return parsed
+			}
+		}
+	}
+	companyGUIDHeader := r.Header.Get("X-Company-GUID")
+	if companyGUIDHeader != "" {
+		var targetID uuid.UUID
+		err := pool.QueryRow(ctx, `
+			SELECT company_id FROM tally.companies 
+			WHERE tally_guid = $1 AND owner_user_id = $2 AND is_deleted = FALSE
+		`, companyGUIDHeader, userID).Scan(&targetID)
+		if err == nil && targetID != uuid.Nil {
+			return targetID
+		}
+	}
+	return defaultCompID
+}
+
+// LogCredentialEvent records audit events in tally.credential_events.
+func LogCredentialEvent(ctx context.Context, pool *pgxpool.Pool, hashedKey, eventType string, metadata any) {
+	if pool == nil || hashedKey == "" {
+		return
+	}
+	var metaJSON []byte
+	if metadata != nil {
+		metaJSON, _ = json.Marshal(metadata)
+	}
+	_, _ = pool.Exec(ctx, `
+		INSERT INTO tally.credential_events (hashed_key, event_type, metadata)
+		VALUES ($1, $2, $3)
+	`, hashedKey, eventType, metaJSON)
 }

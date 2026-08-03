@@ -21,6 +21,8 @@ type TallyVoucherXML struct {
 	AlterID       int64                 `xml:"ALTERID"`
 	PartyName     string                `xml:"PARTYLEDGERNAME"`
 	Narration     string                `xml:"NARRATION"`
+	IsCancelled   string                `xml:"ISCANCELLED"`
+	IsOptional    string                `xml:"ISOPTIONAL"`
 	LedgerEntries []TallyLedgerEntryXML `xml:"ALLLEDGERENTRIES.LIST"`
 	InvEntries    []TallyInventoryXML   `xml:"ALLINVENTORYENTRIES.LIST"`
 }
@@ -157,9 +159,9 @@ func ParseTallyOpeningOrClosingBalance(raw string) (string, error) {
 	s = strings.TrimSpace(s)
 
 	cleanStr := parseCleanAmount(s)
-	d, _, err := apd.NewFromString(cleanStr)
-	if err != nil {
-		return "", fmt.Errorf("failed to parse balance amount %q: %w", raw, err)
+	d, cond, err := apd.NewFromString(cleanStr)
+	if err != nil || cond.Any() {
+		return "", fmt.Errorf("failed to parse balance amount %q (cond: %v): %w", raw, cond, err)
 	}
 
 	d.Abs(d)
@@ -183,19 +185,27 @@ func CleanTallyXMLEntities(data []byte) []byte {
 		if str == "&#9;" || str == "&#10;" || str == "&#13;" || str == "&#x9;" || str == "&#xa;" || str == "&#xd;" || str == "&#09;" || str == "&#0a;" || str == "&#0d;" {
 			return entity
 		}
-		return []byte(" ")
+		return bytes.Repeat([]byte(" "), len(entity))
 	})
+}
+
+type streamingSanitizingReader struct {
+	r io.Reader
+}
+
+func (s *streamingSanitizingReader) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	if n > 0 {
+		cleaned := CleanTallyXMLEntities(p[:n])
+		copy(p[:n], cleaned)
+	}
+	return n, err
 }
 
 // NewXMLSanitizingReader wraps an io.Reader to sanitize invalid XML 1.0 control characters
 // (e.g. U+0004 End-of-Transmission and numeric entities like &#4;, &#x04;) by replacing them with whitespace ' '.
 func NewXMLSanitizingReader(r io.Reader) io.Reader {
-	data, err := io.ReadAll(r)
-	if err != nil && len(data) == 0 {
-		return bytes.NewReader(nil)
-	}
-	sanitized := CleanTallyXMLEntities(data)
-	return bytes.NewReader(sanitized)
+	return &streamingSanitizingReader{r: r}
 }
 
 func StreamParseVouchers(r io.Reader, callback func(tallywire.VoucherEntry) error) error {
@@ -319,12 +329,19 @@ func StreamParseVouchers(r io.Reader, callback func(tallywire.VoucherEntry) erro
 				totalDebits := apd.New(0, 0)
 				totalCredits := apd.New(0, 0)
 				for _, line := range lines {
-					amt, _, err := apd.NewFromString(line.Amount)
-					if err == nil {
-						if line.Side == "debit" {
-							_, _ = apdCtx.Add(totalDebits, totalDebits, amt)
-						} else {
-							_, _ = apdCtx.Add(totalCredits, totalCredits, amt)
+					amt, condLine, err := apd.NewFromString(line.Amount)
+					if err != nil || condLine.Any() {
+						return fmt.Errorf("invalid line decimal amount %q (cond: %v): %w", line.Amount, condLine, err)
+					}
+					if line.Side == "debit" {
+						resCond, err := apdCtx.Add(totalDebits, totalDebits, amt)
+						if err != nil || resCond.Any() {
+							return fmt.Errorf("debit addition failed for amount %q (cond: %v): %w", line.Amount, resCond, err)
+						}
+					} else {
+						resCond, err := apdCtx.Add(totalCredits, totalCredits, amt)
+						if err != nil || resCond.Any() {
+							return fmt.Errorf("credit addition failed for amount %q (cond: %v): %w", line.Amount, resCond, err)
 						}
 					}
 				}
@@ -393,6 +410,8 @@ func StreamParseVouchers(r io.Reader, callback func(tallywire.VoucherEntry) erro
 					PartyLedger:    v.PartyName,
 					Amount:         totalVchAmt,
 					Narration:      v.Narration,
+					IsCancelled:    parseBoolDeemed(v.IsCancelled),
+					IsPostdated:    parseBoolDeemed(v.IsOptional),
 					DataSource:     "tally",
 					Lines:          lines,
 					InventoryLines: invLines,

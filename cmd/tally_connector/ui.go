@@ -59,9 +59,13 @@ func handleLocalStatus(w http.ResponseWriter, r *http.Request) {
 	// Probe Tally Prime URL
 	tallyConnected := false
 	var tallyLatency int64 = 0
-	if tallyURL != "" {
+	currTallyURL := getTallyURL()
+	currCloudURL := getCloudURL()
+	currAPIKey := getAPIKey()
+
+	if currTallyURL != "" {
 		t0 := time.Now()
-		resp, err := client.Get(tallyURL)
+		resp, err := client.Get(currTallyURL)
 		if err == nil {
 			tallyConnected = true
 			tallyLatency = time.Since(t0).Milliseconds()
@@ -71,11 +75,11 @@ func handleLocalStatus(w http.ResponseWriter, r *http.Request) {
 
 	// Probe Cloud API health
 	cloudOnline := false
-	if cloudURL != "" {
-		req, err := http.NewRequest("GET", cloudURL+"/api/v1/health", nil)
+	if currCloudURL != "" {
+		req, err := http.NewRequest("GET", currCloudURL+"/api/v1/health", nil)
 		if err == nil {
-			if apiKey != "" {
-				req.Header.Set("X-Connector-API-Key", apiKey)
+			if currAPIKey != "" {
+				req.Header.Set("X-Connector-API-Key", currAPIKey)
 			}
 			resp, err := client.Do(req)
 			if err == nil {
@@ -88,9 +92,9 @@ func handleLocalStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if activeComp == "" && cloudOnline {
-		req, err := http.NewRequest("GET", cloudURL+"/api/v1/sync/status?record_type=voucher", nil)
-		if err == nil && apiKey != "" {
-			req.Header.Set("X-Connector-API-Key", apiKey)
+		req, err := http.NewRequest("GET", currCloudURL+"/api/v1/sync/status?record_type=voucher", nil)
+		if err == nil && currAPIKey != "" {
+			req.Header.Set("X-Connector-API-Key", currAPIKey)
 			resp, err := client.Do(req)
 			if err == nil && resp.StatusCode == http.StatusOK {
 				var statusRes struct {
@@ -109,9 +113,9 @@ func handleLocalStatus(w http.ResponseWriter, r *http.Request) {
 
 	json.NewEncoder(w).Encode(LocalStatusResponse{
 		TallyConnected:  tallyConnected,
-		TallyURL:        tallyURL,
+		TallyURL:        currTallyURL,
 		CloudAPIOnline:  cloudOnline,
-		CloudURL:        cloudURL,
+		CloudURL:        currCloudURL,
 		ActiveCompany:   activeComp,
 		BooksStartDate:  booksStart,
 		LastAlterID:     vchAlterID,
@@ -128,14 +132,16 @@ func handleLocalCursors(w http.ResponseWriter, r *http.Request) {
 	items := []LocalCursorItem{}
 	masterTypes := []string{"group", "ledger", "stock_item", "godown", "voucher"}
 
+	currCloudURL := getCloudURL()
+	currAPIKey := getAPIKey()
 	client := &http.Client{Timeout: 3 * time.Second}
 	for _, mType := range masterTypes {
 		cursorVal := lastCursors[mType]
 		if cursorVal == 0 {
-			req, err := http.NewRequest("GET", cloudURL+"/api/v1/sync/status?record_type="+mType, nil)
+			req, err := http.NewRequest("GET", currCloudURL+"/api/v1/sync/status?record_type="+mType, nil)
 			if err == nil {
-				if apiKey != "" {
-					req.Header.Set("X-Connector-API-Key", apiKey)
+				if currAPIKey != "" {
+					req.Header.Set("X-Connector-API-Key", currAPIKey)
 				}
 				resp, err := client.Do(req)
 				if err == nil && resp.StatusCode == http.StatusOK {
@@ -180,6 +186,7 @@ func handleLocalTombstoneTrigger(w http.ResponseWriter, r *http.Request) {
 
 func handleLocalConfigSave(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var payload struct {
 		CloudURL  string `json:"cloud_url"`
 		APIKey    string `json:"api_key"`

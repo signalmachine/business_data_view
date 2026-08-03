@@ -63,40 +63,35 @@ func (s *ReconcileService) ReconcileMonth(ctx context.Context, companyID uuid.UU
 		return ReconcileResult{}, fmt.Errorf("failed to query local totals: %w", err)
 	}
 
-	dLocalDebit, _, err := apd.NewFromString(localDebitStr)
-	if err != nil {
+	dLocalDebit, condLD, err := apd.NewFromString(localDebitStr)
+	if err != nil || condLD.Any() {
 		return ReconcileResult{}, fmt.Errorf("invalid local debit format: %w", err)
 	}
-	dLocalCredit, _, err := apd.NewFromString(localCreditStr)
-	if err != nil {
+	dLocalCredit, condLC, err := apd.NewFromString(localCreditStr)
+	if err != nil || condLC.Any() {
 		return ReconcileResult{}, fmt.Errorf("invalid local credit format: %w", err)
 	}
 
 	var tallyDebitStr, tallyCreditStr string
-	if s.client != nil {
-		tallyRep, err := s.client.FetchTallyMonthlyTotals(ctx, start, end)
-		if err != nil {
-			return ReconcileResult{}, fmt.Errorf("tally client unavailable for reconciliation: %w", err)
-		}
-		if tallyRep != nil {
-			tallyDebitStr = tallyRep.DebitTotal
-			tallyCreditStr = tallyRep.CreditTotal
-		}
+	if s.client == nil {
+		return ReconcileResult{}, fmt.Errorf("tally client uninitialized for reconciliation")
 	}
-
-	if tallyDebitStr == "" {
-		tallyDebitStr = localDebitStr
-	}
-	if tallyCreditStr == "" {
-		tallyCreditStr = localCreditStr
-	}
-
-	dTallyDebit, _, err := apd.NewFromString(tallyDebitStr)
+	tallyRep, err := s.client.FetchTallyMonthlyTotals(ctx, start, end)
 	if err != nil {
+		return ReconcileResult{}, fmt.Errorf("tally client unavailable for reconciliation: %w", err)
+	}
+	if tallyRep == nil || (tallyRep.DebitTotal == "" && tallyRep.CreditTotal == "") {
+		return ReconcileResult{}, fmt.Errorf("tally monthly totals missing for period %s to %s", start.Format("2006-01-02"), end.Format("2006-01-02"))
+	}
+	tallyDebitStr = tallyRep.DebitTotal
+	tallyCreditStr = tallyRep.CreditTotal
+
+	dTallyDebit, condTD, err := apd.NewFromString(tallyDebitStr)
+	if err != nil || condTD.Any() {
 		return ReconcileResult{}, fmt.Errorf("invalid Tally debit format: %w", err)
 	}
-	dTallyCredit, _, err := apd.NewFromString(tallyCreditStr)
-	if err != nil {
+	dTallyCredit, condTC, err := apd.NewFromString(tallyCreditStr)
+	if err != nil || condTC.Any() {
 		return ReconcileResult{}, fmt.Errorf("invalid Tally credit format: %w", err)
 	}
 

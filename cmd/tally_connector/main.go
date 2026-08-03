@@ -32,6 +32,25 @@ var (
 	lastCursors       = make(map[string]int64)
 )
 
+func getCloudURL() string {
+	syncStateMu.RLock()
+	defer syncStateMu.RUnlock()
+	return cloudURL
+}
+
+func getTallyURL() string {
+	syncStateMu.RLock()
+	defer syncStateMu.RUnlock()
+	return tallyURL
+}
+
+func getAPIKey() string {
+	syncStateMu.RLock()
+	defer syncStateMu.RUnlock()
+	return apiKey
+}
+
+
 func main() {
 	if err := config.LoadEnv(); err != nil {
 		log.Printf("[Config Warning]: Failed to load .env file: %v", err)
@@ -128,19 +147,28 @@ func runSyncCycle(ctx context.Context) error {
 		log.Printf("[Sync Cycle Warning]: company discovery failed: %v", err)
 	}
 
+	guidByName := make(map[string]string)
+	for _, c := range discovered {
+		if c.DisplayName != "" && c.TallyGUID != "" {
+			guidByName[c.DisplayName] = c.TallyGUID
+		}
+	}
+
 	companyNames := getTargetCompanyNames(discovered)
 	if len(companyNames) == 0 {
 		log.Println("[Sync Cycle]: No open companies discovered in Tally Prime. Skipping sync cycle.")
 		return nil
 	}
 	for _, cName := range companyNames {
+		cGUID := guidByName[cName]
+
 		syncStateMu.Lock()
 		lastActiveCompany = cName
 		syncStateMu.Unlock()
 
 		masterTypes := []string{"group", "ledger", "stock_item", "godown"}
 		for _, mType := range masterTypes {
-			cursor, err := fetchCloudCursor(ctx, mType)
+			cursor, err := fetchCloudCursor(ctx, mType, cGUID)
 			if err != nil {
 				log.Printf("[Sync Cycle Warning]: failed to fetch cloud cursor for master %s: %v", mType, err)
 				continue
@@ -150,23 +178,23 @@ func runSyncCycle(ctx context.Context) error {
 			syncStateMu.Unlock()
 
 			log.Printf("[Sync Cycle]: Checked master %s cursor watermark AlterID %d for company %q.", mType, cursor, cName)
-			if err := syncMaster(ctx, cName, mType, cursor); err != nil {
+			if err := syncMaster(ctx, cName, cGUID, mType, cursor); err != nil {
 				log.Printf("[Sync Cycle Warning]: failed to sync master %s for company %q: %v", mType, cName, err)
 			}
 		}
 
-		if vchCursor, err := fetchCloudCursor(ctx, "voucher"); err == nil {
+		if vchCursor, err := fetchCloudCursor(ctx, "voucher", cGUID); err == nil {
 			syncStateMu.Lock()
 			lastCursors["voucher"] = vchCursor
 			syncStateMu.Unlock()
 		}
 
-		if err := syncVouchers(ctx, cName); err != nil {
+		if err := syncVouchers(ctx, cName, cGUID); err != nil {
 			log.Printf("[Sync Cycle Error]: voucher sync failed for company %q: %v", cName, err)
 			return err
 		}
 
-		if err := syncTombstones(ctx, cName); err != nil {
+		if err := syncTombstones(ctx, cName, cGUID); err != nil {
 			log.Printf("[Sync Cycle Warning]: tombstone deletion sweep failed for company %q: %v", cName, err)
 		}
 	}
@@ -174,7 +202,7 @@ func runSyncCycle(ctx context.Context) error {
 	return nil
 }
 
-func syncTombstones(ctx context.Context, companyName string) error {
+func syncTombstones(ctx context.Context, companyName, companyGUID string) error {
 	now := time.Now()
 	currentFY, err := tallyxml.DeriveIndiaFiscalYear(now.Format("2006-01-02"))
 	if err != nil {
@@ -194,7 +222,7 @@ func syncTombstones(ctx context.Context, companyName string) error {
 	}
 
 	tallyClient := &http.Client{Timeout: 30 * time.Second}
-	tReq, err := http.NewRequestWithContext(ctx, "POST", tallyURL, bytes.NewBufferString(reqXML))
+	tReq, err := http.NewRequestWithContext(ctx, "POST", getTallyURL(), bytes.NewBufferString(reqXML))
 	if err != nil {
 		return fmt.Errorf("failed to create tally request for voucher keys: %w", err)
 	}
@@ -202,7 +230,7 @@ func syncTombstones(ctx context.Context, companyName string) error {
 
 	resp, err := tallyClient.Do(tReq)
 	if err != nil {
-		return fmt.Errorf("failed to query local Tally Prime for voucher keys at %s: %w", tallyURL, err)
+		return fmt.Errorf("failed to query local Tally Prime for voucher keys at %s: %w", getTallyURL(), err)
 	}
 	defer resp.Body.Close()
 
@@ -229,7 +257,7 @@ func syncTombstones(ctx context.Context, companyName string) error {
 		}
 	}
 
-	url := cloudURL + "/api/v1/sync/tombstones"
+	url := getCloudURL() + "/api/v1/sync/tombstones"
 	payload := map[string]any{
 		"record_type":  "voucher",
 		"fiscal_year":  currentFY,
@@ -245,8 +273,11 @@ func syncTombstones(ctx context.Context, companyName string) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if apiKey != "" {
-		req.Header.Set("X-Connector-API-Key", apiKey)
+	if key := getAPIKey(); key != "" {
+		req.Header.Set("X-Connector-API-Key", key)
+	}
+	if companyGUID != "" {
+		req.Header.Set("X-Company-GUID", companyGUID)
 	}
 
 	client := &http.Client{Timeout: 30 * time.Second}
@@ -273,7 +304,7 @@ func syncCompanies(ctx context.Context) ([]tallywire.CompanyEntry, error) {
 	}
 
 	tallyClient := &http.Client{Timeout: 30 * time.Second}
-	tReq, err := http.NewRequestWithContext(ctx, "POST", tallyURL, bytes.NewBuffer(reqBytes))
+	tReq, err := http.NewRequestWithContext(ctx, "POST", getTallyURL(), bytes.NewBuffer(reqBytes))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create tally request for company discovery: %w", err)
 	}
@@ -281,7 +312,7 @@ func syncCompanies(ctx context.Context) ([]tallywire.CompanyEntry, error) {
 
 	resp, err := tallyClient.Do(tReq)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query local Tally Prime for company discovery at %s: %w", tallyURL, err)
+		return nil, fmt.Errorf("failed to query local Tally Prime for company discovery at %s: %w", getTallyURL(), err)
 	}
 	defer resp.Body.Close()
 
@@ -290,27 +321,23 @@ func syncCompanies(ctx context.Context) ([]tallywire.CompanyEntry, error) {
 		return nil, fmt.Errorf("tally returned HTTP status %d for company discovery: %s", resp.StatusCode, string(body))
 	}
 
-	cDecoder := xml.NewDecoder(tallyxml.NewXMLSanitizingReader(resp.Body))
-	var cEnv struct {
-		Companies []struct {
-			Name          string `xml:"NAME"`
-			GUID          string `xml:"GUID"`
-			CompanyNumber string `xml:"COMPANYNUMBER"`
-			GSTIN         string `xml:"PARTYGSTIN"`
-			PAN           string `xml:"INCOMETAXNUMBER"`
-		} `xml:"BODY>DATA>COLLECTION>COMPANY"`
-	}
-	if err := cDecoder.Decode(&cEnv); err != nil {
-		return nil, fmt.Errorf("failed to decode company discovery XML: %w", err)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read company discovery XML body: %w", err)
 	}
 
-	if len(cEnv.Companies) == 0 {
+	discovered, err := tallyxml.ParseCompanyDiscovery(body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse company discovery XML: %w", err)
+	}
+
+	if len(discovered) == 0 {
 		log.Println("[Sync Cycle Warning]: No open companies discovered in Tally Prime.")
 		return nil, nil
 	}
 
 	var entries []tallywire.CompanyEntry
-	for _, c := range cEnv.Companies {
+	for _, c := range discovered {
 		entries = append(entries, tallywire.CompanyEntry{
 			TallyGUID:     c.GUID,
 			DisplayName:   c.Name,
@@ -319,7 +346,7 @@ func syncCompanies(ctx context.Context) ([]tallywire.CompanyEntry, error) {
 			PAN:           c.PAN,
 			CurrentlyOpen: true,
 		})
-		log.Printf("[Sync Cycle]: Discovered open Tally company %q (GUID: %s, Number: %s, GSTIN: %s)", c.Name, c.GUID, c.CompanyNumber, c.GSTIN)
+		log.Printf("[Sync Cycle]: Discovered open Tally company %q (GUID: %s, Number: %s, GSTIN: %s, PAN: %s)", c.Name, c.GUID, c.CompanyNumber, c.GSTIN, c.PAN)
 	}
 
 	jsonBytes, err := json.Marshal(map[string]any{"companies": entries})
@@ -327,14 +354,14 @@ func syncCompanies(ctx context.Context) ([]tallywire.CompanyEntry, error) {
 		return entries, fmt.Errorf("failed to marshal companies json: %w", err)
 	}
 
-	url := cloudURL + "/api/v1/masters/companies"
+	url := getCloudURL() + "/api/v1/masters/companies"
 	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBuffer(jsonBytes))
 	if err != nil {
 		return entries, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if apiKey != "" {
-		req.Header.Set("X-Connector-API-Key", apiKey)
+	if key := getAPIKey(); key != "" {
+		req.Header.Set("X-Connector-API-Key", key)
 	}
 
 	client := &http.Client{Timeout: 30 * time.Second}
@@ -354,7 +381,7 @@ func syncCompanies(ctx context.Context) ([]tallywire.CompanyEntry, error) {
 }
 
 
-func syncMaster(ctx context.Context, companyName string, mType string, cursor int64) error {
+func syncMaster(ctx context.Context, companyName, companyGUID string, mType string, cursor int64) error {
 	var tdlType, endpoint string
 	switch mType {
 	case "group":
@@ -379,7 +406,7 @@ func syncMaster(ctx context.Context, companyName string, mType string, cursor in
 
 	reqXML := tallyxml.BuildTDLEnvelope(companyName, tdlType, cursor)
 	tallyClient := &http.Client{Timeout: 30 * time.Second}
-	tReq, err := http.NewRequestWithContext(ctx, "POST", tallyURL, bytes.NewBufferString(reqXML))
+	tReq, err := http.NewRequestWithContext(ctx, "POST", getTallyURL(), bytes.NewBufferString(reqXML))
 	if err != nil {
 		return fmt.Errorf("failed to create tally request for %s: %w", mType, err)
 	}
@@ -410,6 +437,7 @@ func syncMaster(ctx context.Context, companyName string, mType string, cursor in
 			IsBillwise string   `xml:"ISBILLWISE"`
 			GSTIN      string   `xml:"PARTYGSTIN"`
 			PAN        string   `xml:"INCOMETAXNUMBER"`
+			State      string   `xml:"LEDSTATENAME"`
 		}
 		type envelope struct {
 			Ledgers []tallyLedgerXML `xml:"BODY>DATA>COLLECTION>LEDGER"`
@@ -436,6 +464,7 @@ func syncMaster(ctx context.Context, companyName string, mType string, cursor in
 				IsBillwise:     l.IsBillwise == "Yes" || l.IsBillwise == "1",
 				GSTIN:          l.GSTIN,
 				PAN:            l.PAN,
+				State:          strings.TrimSpace(l.State),
 				DataSource:     "tally",
 			})
 		}
@@ -549,14 +578,17 @@ func syncMaster(ctx context.Context, companyName string, mType string, cursor in
 		}
 	}
 
-	url := cloudURL + endpoint
+	url := getCloudURL() + endpoint
 	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBuffer(jsonBytes))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if apiKey != "" {
-		req.Header.Set("X-Connector-API-Key", apiKey)
+	if key := getAPIKey(); key != "" {
+		req.Header.Set("X-Connector-API-Key", key)
+	}
+	if companyGUID != "" {
+		req.Header.Set("X-Company-GUID", companyGUID)
 	}
 
 	client := &http.Client{Timeout: 30 * time.Second}
@@ -575,8 +607,8 @@ func syncMaster(ctx context.Context, companyName string, mType string, cursor in
 	return nil
 }
 
-func syncVouchers(ctx context.Context, companyName string) error {
-	cursor, err := fetchCloudCursor(ctx, "voucher")
+func syncVouchers(ctx context.Context, companyName, companyGUID string) error {
+	cursor, err := fetchCloudCursor(ctx, "voucher", companyGUID)
 	if err != nil {
 		return fmt.Errorf("failed to fetch cloud cursor for voucher: %w", err)
 	}
@@ -589,14 +621,14 @@ func syncVouchers(ctx context.Context, companyName string) error {
 
 	reqXML := tallyxml.BuildTDLEnvelope(companyName, "Voucher", cursor)
 	tallyClient := &http.Client{Timeout: 30 * time.Second}
-	tReq, err := http.NewRequestWithContext(ctx, "POST", tallyURL, bytes.NewBufferString(reqXML))
+	tReq, err := http.NewRequestWithContext(ctx, "POST", getTallyURL(), bytes.NewBufferString(reqXML))
 	if err != nil {
 		return fmt.Errorf("failed to create tally request for vouchers: %w", err)
 	}
 	tReq.Header.Set("Content-Type", "text/xml")
 	resp, err := tallyClient.Do(tReq)
 	if err != nil {
-		return fmt.Errorf("failed to query local Tally Prime at %s: %w", tallyURL, err)
+		return fmt.Errorf("failed to query local Tally Prime at %s: %w", getTallyURL(), err)
 	}
 	defer resp.Body.Close()
 
@@ -612,7 +644,7 @@ func syncVouchers(ctx context.Context, companyName string) error {
 		if len(batch) == 0 {
 			return nil
 		}
-		if err := postVoucherBatch(ctx, batch); err != nil {
+		if err := postVoucherBatch(ctx, batch, companyGUID); err != nil {
 			return err
 		}
 		log.Printf("[Sync Batch]: Successfully posted batch of %d vouchers to Cloud Core.", len(batch))
@@ -634,14 +666,17 @@ func syncVouchers(ctx context.Context, companyName string) error {
 	return flush()
 }
 
-func fetchCloudCursor(ctx context.Context, recordType string) (int64, error) {
-	url := fmt.Sprintf("%s/api/v1/sync/status?record_type=%s", cloudURL, recordType)
+func fetchCloudCursor(ctx context.Context, recordType, companyGUID string) (int64, error) {
+	url := fmt.Sprintf("%s/api/v1/sync/status?record_type=%s", getCloudURL(), recordType)
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return 0, err
 	}
-	if apiKey != "" {
-		req.Header.Set("X-Connector-API-Key", apiKey)
+	if key := getAPIKey(); key != "" {
+		req.Header.Set("X-Connector-API-Key", key)
+	}
+	if companyGUID != "" {
+		req.Header.Set("X-Company-GUID", companyGUID)
 	}
 
 	client := &http.Client{Timeout: 10 * time.Second}
@@ -664,8 +699,8 @@ func fetchCloudCursor(ctx context.Context, recordType string) (int64, error) {
 	return res.LastAlterID, nil
 }
 
-func postVoucherBatch(ctx context.Context, batch []tallywire.VoucherEntry) error {
-	url := fmt.Sprintf("%s/api/v1/vouchers", cloudURL)
+func postVoucherBatch(ctx context.Context, batch []tallywire.VoucherEntry, companyGUID string) error {
+	url := fmt.Sprintf("%s/api/v1/vouchers", getCloudURL())
 	payload := map[string]any{
 		"vouchers": batch,
 	}
@@ -679,8 +714,11 @@ func postVoucherBatch(ctx context.Context, batch []tallywire.VoucherEntry) error
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if apiKey != "" {
-		req.Header.Set("X-Connector-API-Key", apiKey)
+	if key := getAPIKey(); key != "" {
+		req.Header.Set("X-Connector-API-Key", key)
+	}
+	if companyGUID != "" {
+		req.Header.Set("X-Company-GUID", companyGUID)
 	}
 
 	client := &http.Client{Timeout: 30 * time.Second}

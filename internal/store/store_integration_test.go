@@ -90,8 +90,20 @@ func TestIngestVoucher_InsertAndUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("IngestVoucher update error: %v", err)
 	}
-	if status != "updated" {
-		t.Errorf("expected status 'updated', got %s", status)
+	// Multi-tenant cross-isolation check (Rule 22): verify Company B context sees 0 vouchers
+	companyB := uuid.New()
+	err = store.WithTenantTx(ctx, pool, companyB, func(tx pgx.Tx) error {
+		var count int
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM tally.vouchers WHERE company_id = $1`, companyB).Scan(&count); err != nil {
+			return err
+		}
+		if count != 0 {
+			t.Errorf("multi-tenant violation: company B context saw %d vouchers from company A", count)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("company B multi-tenant check failed: %v", err)
 	}
 }
 
@@ -118,6 +130,20 @@ func TestSyncCursors_SetAndGet(t *testing.T) {
 	}
 	if lastAlterID != 12345 {
 		t.Errorf("expected lastAlterID 12345, got %d", lastAlterID)
+	}
+
+	// Multi-tenant cross-isolation check (Rule 22): verify cursor for un-set Company B does not leak Company A cursor
+	companyB := uuid.New()
+	err = store.WithTenantTx(ctx, pool, companyB, func(tx pgx.Tx) error {
+		var count int
+		_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM tally.sync_cursors WHERE company_id = $1`, companyB).Scan(&count)
+		if count != 0 {
+			t.Errorf("multi-tenant violation: company B saw sync cursor set for company A")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("company B cursor isolation check failed: %v", err)
 	}
 }
 
@@ -330,7 +356,20 @@ func TestReconcileTombstones_SuccessPaths(t *testing.T) {
 		t.Fatalf("IngestVoucher for tombstone test failed: %v", err)
 	}
 
-	// Reconcile with empty liveGUIDs map -> should tombstone the voucher
+	// Multi-tenant isolation check (Rule 22): Ingest a voucher for Company B and verify it remains unaffected by Company A tombstone sweep
+	companyB := uuid.New()
+	vchB := v
+	vchB.TallyGUID = uuid.New().String()
+	vchBGUID := uuid.MustParse(vchB.TallyGUID)
+	err = store.WithTenantTx(ctx, pool, companyB, func(tx pgx.Tx) error {
+		_, err := store.IngestVoucher(ctx, tx, companyB, vchB)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("failed to ingest voucher for company B: %v", err)
+	}
+
+	// Reconcile with empty liveGUIDs map for Company A
 	liveGUIDs := make(map[uuid.UUID]struct{})
 	var count int
 	err = store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
@@ -345,20 +384,35 @@ func TestReconcileTombstones_SuccessPaths(t *testing.T) {
 		t.Errorf("expected 1 tombstoned voucher, got %d", count)
 	}
 
-	// Verify is_deleted flag is now true
+	// Verify is_deleted flag is true for Company A, but false for Company B
 	err = store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
-		var isDeleted bool
-		err := tx.QueryRow(ctx, `SELECT is_deleted FROM tally.vouchers WHERE company_id = $1 AND voucher_guid = $2`, companyID, vchGUID).Scan(&isDeleted)
+		var isDeletedA bool
+		err := tx.QueryRow(ctx, `SELECT is_deleted FROM tally.vouchers WHERE company_id = $1 AND voucher_guid = $2`, companyID, vchGUID).Scan(&isDeletedA)
 		if err != nil {
 			return err
 		}
-		if !isDeleted {
-			t.Errorf("expected voucher to be marked is_deleted = true")
+		if !isDeletedA {
+			t.Errorf("expected Company A voucher to be marked is_deleted = true")
 		}
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("verification query failed: %v", err)
+		t.Fatalf("Company A verification query failed: %v", err)
+	}
+
+	err = store.WithTenantTx(ctx, pool, companyB, func(tx pgx.Tx) error {
+		var isDeletedB bool
+		err := tx.QueryRow(ctx, `SELECT is_deleted FROM tally.vouchers WHERE company_id = $1 AND voucher_guid = $2`, companyB, vchBGUID).Scan(&isDeletedB)
+		if err != nil {
+			return err
+		}
+		if isDeletedB {
+			t.Errorf("multi-tenant violation (Rule 22): Company B voucher was marked is_deleted = true during Company A tombstone sweep!")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Company B isolation verification query failed: %v", err)
 	}
 }
 

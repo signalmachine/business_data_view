@@ -212,3 +212,83 @@ Wrap `r.Body` with `http.MaxBytesReader(w, r.Body, 1<<20)` prior to JSON parsing
 | **Rule #30** | Tally Master XML Parsing | **PASS** | Handles nested `<NAME.LIST>` XML structures. |
 | **Rule #31** | REST Endpoint Parity | **PASS** | Health checks registered on `/health` and `/api/v1/health`. |
 | **Rule #32** | PostgreSQL RLS Scoping | **PASS** | `WithTenantTx` sets `SET LOCAL app.company_id`. |
+
+---
+
+## ⚠️ IMPORTANT NOTE — Post-Review Codebase Validation (2026-07-30)
+
+Each finding above was validated directly against the codebase. Results and corrections are recorded here.
+
+---
+
+### F-01: Pre-Discovery 401 Lockout — FALSE POSITIVE
+
+**Validation result:** The 401 at [`main.go:561-564`](file:///d:/TALLY_PROJECTS/business_data_view/cmd/server/main.go#L561-L564) is **correct by design** and must not be changed.
+
+**Reasoning:** The recommendation in this finding — "resolve `owner_user_id` by joining `tally.connector_credentials` with `tally.users`" — would introduce exactly the arbitrary user fallback query that **Workspace Rule 2** (Pre-Binding Credential Window) explicitly prohibits (`SELECT id FROM tally.users LIMIT 1` style resolution). When a credential has `company_id IS NULL`, the correct response is HTTP `401 Unauthorized` with a message instructing the connector to complete company discovery first. The auto-binding flow in Rule 27 is initiated by a different mechanism, not by allowing unbound credentials through the `POST /api/v1/masters/companies` guard.
+
+**Action:** Close as invalid. No code change required.
+
+---
+
+### F-02: Data Race on `cloudURL` / `apiKey` / `tallyURL` — CONFIRMED
+
+**Validation result:** Confirmed. `syncStateMu` in [`main.go`](file:///d:/TALLY_PROJECTS/business_data_view/cmd/tally_connector/main.go) is only ever locked to guard `lastActiveCompany` (L137–139) and `lastCursors` (L148–150, L159–161). The three package-level config variables `cloudURL`, `apiKey`, and `tallyURL` are **written** under `syncStateMu.Lock()` in [`ui.go:194-204`](file:///d:/TALLY_PROJECTS/business_data_view/cmd/tally_connector/ui.go#L194-L204) but **read at 18 call sites** in `main.go` (L197, L232, L248, L249, L276, L330, L336, L337, L382, L552, L558, L559, L592, L638, L643, L644, L668, L682, L683) from the background ETL goroutine **without `syncStateMu.RLock()`**. This is a real data race.
+
+**Action required:** Wrap all reads of `cloudURL`, `apiKey`, and `tallyURL` inside the ETL goroutine functions in `syncStateMu.RLock()` / `syncStateMu.RUnlock()`, or introduce typed getter functions that acquire the read lock internally.
+
+---
+
+### F-03: `apd.NewFromString` Condition Flags Discarded — CONFIRMED, SCOPE WIDER THAN REPORTED
+
+**Validation result:** All four files cited are confirmed violations. Additionally, the review **missed two more locations**:
+
+- **`internal/store/multisource.go`** — 5 violation sites (L15, L72, L79, L86, L165): `grossAmt, _, err := apd.NewFromString(...)` — condition discarded.
+- **`internal/repl/repl.go:143-146`** — 4 violation sites with the most severe pattern: `open, _, _ := apd.NewFromString(...)` — **both `cond` and `err` are discarded** simultaneously with `_, _`. This means numeric parse errors are completely silenced in the REPL ledger display.
+
+**One file is already compliant:** [`internal/store/ledger.go:75,91`](file:///d:/TALLY_PROJECTS/business_data_view/internal/store/ledger.go#L75) correctly checks `cond`: `dec, cond, err := apd.NewFromString(...); if err == nil && !cond.Any() { ... }`. This is the pattern all other sites must follow.
+
+**Complete list of violation files:**
+
+| File | Violation Sites |
+|:---|:---|
+| `internal/store/balance.go` | L21 |
+| `internal/store/voucher.go` | L95, L96, L121, L188, L221, L230, L271, L275, L279, L289, L293, L297 |
+| `internal/tallyxml/parser.go` | L160, L322 |
+| `internal/service/reconcile.go` | L66, L70, L94, L98 |
+| `internal/store/multisource.go` *(missed in review)* | L15, L72, L79, L86, L165 |
+| `internal/repl/repl.go` *(missed in review — also discards `err`)* | L143, L144, L145, L146 |
+
+**Action required:** Update all violation sites to the compliant pattern: `d, cond, err := apd.NewFromString(s); if err != nil || cond.Any() { return ..., fmt.Errorf(...) }`. Fix `repl.go` separately as it additionally discards `err`.
+
+---
+
+### F-04: Silent Error Swallowing in `connector_api.ts` — CONFIRMED (partial)
+
+**Validation result:** Confirmed for `fetchConnectorStatus` and `fetchCursors` only.
+
+- [`connector_api.ts:14-23`](file:///d:/TALLY_PROJECTS/business_data_view/web/connector/src/lib/connector_api.ts#L14-L23): `fetchConnectorStatus` catches all errors and returns a hardcoded fake-status object with `active_company: 'Searching for Tally Prime...'` — masks real failures.
+- [`connector_api.ts:31-33`](file:///d:/TALLY_PROJECTS/business_data_view/web/connector/src/lib/connector_api.ts#L31-L33): `fetchCursors` catches all errors and returns `[]` — masks real failures.
+- **Not a violation:** `triggerManualBackfill` (L43-44), `triggerTombstoneSweep` (L54-57), and `saveConfig` (L71-72) correctly return `{ ok: false, error: err?.message }` on failure.
+
+**Action required:** Refactor `fetchConnectorStatus` and `fetchCursors` to propagate errors so UI components can render diagnostic alerts rather than fake "searching" states.
+
+---
+
+### F-05: Missing `MaxBytesReader` in `handleLocalConfigSave` — CONFIRMED
+
+**Validation result:** Confirmed. [`ui.go:188`](file:///d:/TALLY_PROJECTS/business_data_view/cmd/tally_connector/ui.go#L188) calls `json.NewDecoder(r.Body).Decode(&payload)` with no preceding `http.MaxBytesReader` call. The handler is reachable from the local control panel on `127.0.0.1:9090`.
+
+**Action required:** Add `r.Body = http.MaxBytesReader(w, r.Body, 1<<20)` before the `json.NewDecoder` call.
+
+---
+
+### Revised Finding Summary
+
+| Finding | Original Severity | Validation Result | Action |
+|:---|:---|:---|:---|
+| **F-01** Pre-discovery 401 lockout | 🔴 Critical | ⚪ **False Positive** — current behaviour is correct per Rules 2 & 27 | Close as invalid |
+| **F-02** Data race on config vars | 🔴 Critical | ✅ **Confirmed** — 18 unprotected read sites in ETL goroutine | Fix with `RLock()` or getter functions |
+| **F-03** `apd` condition flags | 🟡 Medium | ✅ **Confirmed + wider scope** — 2 additional files missed; `repl.go` also discards `err` | Fix all 6 files |
+| **F-04** Silent error swallow | 🟡 Medium | ✅ **Confirmed (partial)** — only `fetchConnectorStatus` and `fetchCursors`; other functions are compliant | Fix 2 functions |
+| **F-05** Missing `MaxBytesReader` | 🔵 Low | ✅ **Confirmed** — bare `r.Body` decode in `handleLocalConfigSave` | Add `MaxBytesReader` |

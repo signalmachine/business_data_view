@@ -142,7 +142,7 @@ func TestVoucherDTOJSONSerialization(t *testing.T) {
 func TestHandlePostCompanies_UnauthorizedAndInvalidJSON(t *testing.T) {
 	handler := handlePostCompanies(nil)
 
-	// Unauthorized
+	// Unauthorized (missing CompanyIDKey context)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/masters/companies", bytes.NewBufferString(`{"companies":[]}`))
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -159,6 +159,25 @@ func TestHandlePostCompanies_UnauthorizedAndInvalidJSON(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("expected 400 Bad Request, got %d", rec.Code)
+	}
+}
+
+func TestHandlePostCompanies_PreDiscoveryUnboundCredential(t *testing.T) {
+	handler := handlePostCompanies(nil)
+
+	// Pre-discovery context: CompanyIDKey is uuid.Nil, UserIDKey is valid user
+	userID := uuid.New()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/masters/companies", bytes.NewBufferString(`{"companies":[]}`))
+	ctx := context.WithValue(req.Context(), auth.CompanyIDKey, uuid.Nil)
+	ctx = context.WithValue(ctx, auth.UserIDKey, userID)
+	req = req.WithContext(ctx)
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	// With nil pool, it should reach pool check and return 500 Internal Server Error, NOT 401 Unauthorized
+	if rec.Code != http.StatusInternalServerError {
+		t.Errorf("expected 500 InternalServerError for nil pool in pre-discovery state, got %d", rec.Code)
 	}
 }
 
@@ -218,17 +237,8 @@ func TestHandleAIDigest_FallbackResponse(t *testing.T) {
 
 	handler.ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusOK {
-		t.Errorf("expected status 200 OK for AI digest fallback, got %d", rec.Code)
-	}
-
-	var resp map[string]string
-	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
-		t.Fatalf("failed to decode response JSON: %v", err)
-	}
-
-	if resp["digest"] == "" {
-		t.Errorf("expected non-empty digest response field")
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("expected status 503 Service Unavailable for unconfigured AI digest, got %d", rec.Code)
 	}
 }
 
@@ -269,6 +279,7 @@ func TestHandlePostVouchers_PayloadTooLarge(t *testing.T) {
 func TestHandleReports_NilPoolHandling(t *testing.T) {
 	t.Setenv("ALLOW_DEV_ANONYMOUS", "true")
 	companyID := uuid.New()
+	userID := uuid.New()
 	reportHandlers := []struct {
 		name string
 		path string
@@ -285,6 +296,7 @@ func TestHandleReports_NilPoolHandling(t *testing.T) {
 		t.Run(rh.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, rh.path, nil)
 			ctx := context.WithValue(req.Context(), auth.CompanyIDKey, companyID)
+			ctx = context.WithValue(ctx, auth.UserIDKey, userID)
 			req = req.WithContext(ctx)
 
 			rec := httptest.NewRecorder()
@@ -381,5 +393,39 @@ func TestHandleAuthStatus_DemoMode(t *testing.T) {
 		t.Errorf("expected response to contain demo_mode:true, got %s", rec.Body.String())
 	}
 }
+
+func TestHandleHealthCheck_NilPool(t *testing.T) {
+	handler := handleHealth(nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
+	rec := httptest.NewRecorder()
+
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("expected status 503 Service Unavailable for uninitialized DB pool in health check, got %d", rec.Code)
+	}
+
+	if !bytes.Contains(rec.Body.Bytes(), []byte(`"status":"degraded"`)) {
+		t.Errorf("expected degraded status message, got %s", rec.Body.String())
+	}
+}
+
+func TestHandleAuthStatus_StandardMode(t *testing.T) {
+	t.Setenv("ALLOW_DEMO_MODE", "false")
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/status", nil)
+	rec := httptest.NewRecorder()
+
+	handleAuthStatus(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("expected 200 OK for auth status, got %d", rec.Code)
+	}
+	if !bytes.Contains(rec.Body.Bytes(), []byte(`"demo_mode":false`)) {
+		t.Errorf("expected response to contain demo_mode:false, got %s", rec.Body.String())
+	}
+}
+
 
 

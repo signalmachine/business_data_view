@@ -237,3 +237,8 @@ func TestGenerateJWTToken(t *testing.T) {
 	}
 }
 
+func TestLogCredentialEvent_NilPool(t *testing.T) {
+	// Must not panic when pool is nil
+	auth.LogCredentialEvent(context.Background(), nil, "dummy-hash", "issued", map[string]any{"test": true})
+}
+

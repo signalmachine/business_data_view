@@ -341,3 +341,57 @@ func TestStreamParseVouchers_CallbackErrorPropagation(t *testing.T) {
 	}
 }
 
+func TestStreamParseVouchers_CancelledVoucher(t *testing.T) {
+	xmlData := `
+	<ENVELOPE>
+		<BODY>
+			<DATA>
+				<COLLECTION>
+					<VOUCHER>
+						<GUID>vch-cancelled-001</GUID>
+						<VOUCHERNUMBER>INV-CAN-01</VOUCHERNUMBER>
+						<VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>
+						<DATE>20260420</DATE>
+						<ALTERID>10099</ALTERID>
+						<ISCANCELLED>Yes</ISCANCELLED>
+					</VOUCHER>
+				</COLLECTION>
+			</DATA>
+		</BODY>
+	</ENVELOPE>`
+
+	var parsed []tallywire.VoucherEntry
+	err := tallyxml.StreamParseVouchers(strings.NewReader(xmlData), func(v tallywire.VoucherEntry) error {
+		parsed = append(parsed, v)
+		return nil
+	})
+
+	if err != nil {
+		t.Fatalf("StreamParseVouchers failed for cancelled voucher: %v", err)
+	}
+
+	if len(parsed) != 1 {
+		t.Fatalf("expected 1 parsed voucher, got %d", len(parsed))
+	}
+
+	v := parsed[0]
+	if !v.IsCancelled {
+		t.Errorf("expected IsCancelled to be true, got false")
+	}
+	if v.TallyGUID != "vch-cancelled-001" {
+		t.Errorf("expected GUID 'vch-cancelled-001', got %s", v.TallyGUID)
+	}
+}
+
+func TestCleanTallyXMLEntities_LengthPreservation(t *testing.T) {
+	input := []byte("<OPENINGBALANCE>&#4;</OPENINGBALANCE><OPENINGBALANCE>&#x04;</OPENINGBALANCE>")
+	origLen := len(input)
+	cleaned := tallyxml.CleanTallyXMLEntities(input)
+	if len(cleaned) != origLen {
+		t.Errorf("expected CleanTallyXMLEntities length %d to match original %d, got %d", origLen, origLen, len(cleaned))
+	}
+	if strings.Contains(string(cleaned), "&#4;") || strings.Contains(string(cleaned), "&#x04;") {
+		t.Errorf("cleaned XML still contains control entities: %s", string(cleaned))
+	}
+}
+
