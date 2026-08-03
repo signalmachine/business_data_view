@@ -104,14 +104,14 @@ func GetCompanies(pool *pgxpool.Pool) http.HandlerFunc {
 			rows, err = pool.Query(r.Context(), `
 				SELECT c.company_id, c.display_name, c.tally_guid, COALESCE(c.books_begin_from::text, '2024-04-01'), c.currently_open
 				FROM tally.companies c
-				WHERE c.is_active = TRUE AND c.is_deleted = FALSE
+				WHERE c.is_active = TRUE
 				ORDER BY c.display_name
 			`)
 		} else {
 			rows, err = pool.Query(r.Context(), `
 				SELECT c.company_id, c.display_name, c.tally_guid, COALESCE(c.books_begin_from::text, '2024-04-01'), c.currently_open
 				FROM tally.companies c
-				WHERE c.is_active = TRUE AND c.is_deleted = FALSE AND (
+				WHERE c.is_active = TRUE AND (
 					c.owner_user_id = $1
 					OR EXISTS (SELECT 1 FROM tally.company_access ca WHERE ca.company_id = c.company_id AND ca.user_id = $1)
 				)

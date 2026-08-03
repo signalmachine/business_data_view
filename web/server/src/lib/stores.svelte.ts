@@ -5,6 +5,8 @@ class AppState {
     companies = $state<Company[]>([]);
     isOnline = $state<boolean>(true);
     selectedPeriod = $state<string>('FY 2024-25');
+    fromDate = $state<string>('2024-04-01');
+    toDate = $state<string>('2025-03-31');
     searchQuery = $state<string>('');
 
     get activeCompany(): Company | undefined {
@@ -14,6 +16,12 @@ class AppState {
 
     setActiveCompany(id: string) {
         this.activeCompanyId = id;
+    }
+
+    setPeriod(period: string, from?: string, to?: string) {
+        this.selectedPeriod = period;
+        if (from) this.fromDate = from;
+        if (to) this.toDate = to;
     }
 
     setCompanies(list: Company[]) {
@@ -38,6 +46,10 @@ class AppState {
         if (companyIdParam && companyIdParam !== this.activeCompanyId && this.companies.some(c => getId(c) === companyIdParam)) {
             this.activeCompanyId = companyIdParam;
         }
+        const fromParam = url.searchParams.get('from_date');
+        const toParam = url.searchParams.get('to_date');
+        if (fromParam) this.fromDate = fromParam;
+        if (toParam) this.toDate = toParam;
     }
 }
 

@@ -1,27 +1,31 @@
 # Developer Guide 02: Architecture & Design Philosophy
 
-**Target Audience:** Software Engineers, System Architects, and Technical Leads working on `business_data_view`.  
-**Scope:** Core architectural principles, system components, monorepo structure, data flow, engineering philosophy, multi-tenant isolation, database transaction safety, and design trade-offs.
+**Target Audience:** Software Engineers, System Architects, Security Auditors, and Technical Leads working on `business_data_view`.  
+**Scope:** Master standalone technical overview covering core engineering philosophy, monorepo architecture, relational domain model, multi-tenant isolation & security, end-to-end data ingestion, multi-source financial processing, Vertex AI LLM agent integration, dual frontend architecture, trade-offs matrix, testing workflows, runtime configuration, directory map, and symbol index.
 
 ---
 
-## 1. Core Engineering Philosophy
+## 1. Core Engineering Philosophy & Fundamental Axioms
 
 The `business_data_view` platform is engineered around a strict set of architectural constraints and design principles aimed at maximum technical correctness, operational reliability, data consistency, and auditability for financial accounting data.
 
+### Application Objective
+
+The Tally Mirror Application maintains a PostgreSQL replica of Tally accounting data that is verifiably identical to Tally as of each completed sync — a point-in-time reconciled guarantee, not a continuous one. Extraction from Tally is comprehensive by design: all business-relevant data is captured up front, so future reporting, compliance, or AI-driven use cases never require re-architecting the sync pipeline. Between sync runs, the mirror may lag behind Tally as edits or deletions occur in the source; at each sync, reconciliation — trial balance comparison followed by deletion detection where needed — restores that verified state.
+
 ### 1.1 Fundamental Axioms
 
-1. **Schema-First, SQL-First Development:** The relational database model in PostgreSQL is the primary representation of the financial domain. Application code is built around raw SQL and [`pgx/v5`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/store.go#L12-L15), not ORMs or heavy object models.
-2. **Explicit Over Magic:** No ORM magic, no hidden query generators, no dynamic reflection-based persistence. SQL queries, database migrations, and transactional boundaries are handwritten and fully visible.
+1. **Schema-First, SQL-First Development:** The relational database model in PostgreSQL is the primary representation of the financial domain. Application code is built around handwritten raw SQL and [`pgx/v5`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/store.go#L12-L15), avoiding ORMs, dynamic query builders, or reflection-based persistence.
+2. **Explicit Over Magic:** No hidden query generators or magic wrappers. SQL queries, database migrations, and transactional boundaries are handwritten, explicit, and fully visible.
 3. **No Service/Repository Wrappers:** No arbitrary DDD-style repository interfaces, abstraction layers, or service wrappers. Database access is handled via targeted helper functions taking a [`DBTX`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/store.go#L19-L23) interface compatible with both [`*pgxpool.Pool`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/store.go#L25-L28) and `pgx.Tx`.
-4. **Paisa-Precise Money Handling:** Floating-point arithmetic (`float32`/`float64`) for financial figures is strictly forbidden. Monetary figures are stored in PostgreSQL as `NUMERIC(28,10)` and handled in Go using CockroachDB [`apd/v3`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/balance.go#L8) arbitrary-precision decimal package.
+4. **Paisa-Precise Money Handling:** Floating-point arithmetic (`float32`/`float64`) for financial figures is strictly forbidden. Monetary figures are stored in PostgreSQL as `NUMERIC(28,10)` and handled in Go using CockroachDB [`apd/v3`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/balance.go#L8) arbitrary-precision decimal math. All condition flags (`Inexact`, `Overflow`, `Underflow`, `NaN`, `InvalidOperation`) MUST be explicitly validated.
 5. **PostgreSQL as Single Source of Truth:** Multi-tenant financial ledger state, sync cursors, tombstones, and statutory reporting views reside strictly within PostgreSQL with Row-Level Security (RLS).
 6. **Prioritization Cascade:**
    $$\text{Correctness} \longrightarrow \text{Simplicity} \longrightarrow \text{Maintainability} \longrightarrow \text{Performance} \longrightarrow \text{Cleverness}$$
 
 ---
 
-## 2. Monorepo System Architecture
+## 2. Monorepo System Architecture & Binaries Topology
 
 `business_data_view` is structured as a Go monorepo containing four primary executable targets ([`cmd/`](file:///D:/TALLY_PROJECTS/business_data_view/cmd)) and modular internal packages ([`internal/`](file:///D:/TALLY_PROJECTS/business_data_view/internal)).
 
@@ -56,42 +60,94 @@ The `business_data_view` platform is engineered around a strict set of architect
 
 ---
 
-## 3. Internal Package Responsibilities ([`internal/`](file:///D:/TALLY_PROJECTS/business_data_view/internal))
+## 3. Relational Domain Model & Database Schema Overview
 
-The core business logic is modularized into specialized packages inside [`internal/`](file:///D:/TALLY_PROJECTS/business_data_view/internal):
+The database schema in PostgreSQL represents the authoritative relational domain model, managed via embedded raw SQL migrations in [`migrations/`](file:///D:/TALLY_PROJECTS/business_data_view/migrations) (`0001_init.up.sql` through `0008_fix_godown_tombstone_constraint.up.sql`) embedded using [`migrations/embed.go`](file:///D:/TALLY_PROJECTS/business_data_view/migrations/embed.go).
 
-```
-internal/
-├── agent/        # Google Go ADK v2 (Vertex AI Gemini) AI digest agent & tool functions
-├── auth/         # JWT verification, Connector API Key hashing (SHA-256) & RLS context middleware
-├── config/       # Environment variable loader (.env) & application configuration
-├── handler/      # HTTP handlers for auth, ingestion, reports, analytics, admin, & health
-├── multisource/  # Synthetic voucher generators for non-Tally data (Stripe, Shopify, Bank feeds)
-├── repl/         # Interactive REPL command evaluation and query guards
-├── service/      # Monthly balance reconciliation service
-├── store/        # PostgreSQL store, pgxpool, DBTX interface, APD balance checks, tenant transactions
-├── tallywire/    # Strongly-typed JSON wire contracts exchanged between connector and server
-└── tallyxml/     # Streaming memory-bounded Tally Prime XML HTTP parser & FY calculation
-```
+### 3.1 PostgreSQL Schemas & Tables
 
-### 3.1 Detailed Package Summary
+- **Core Accounting & Operations Schema (`tally.*`):**
+  - `tally.users`: System user accounts, email/password credentials hashed with `bcrypt`.
+  - `tally.companies`: Tenant companies mapped uniquely by `tally_guid`, tracking `currently_open` status and fiscal year bounds.
+  - `tally.connector_credentials`: Connector API keys (`key_hash` stored as SHA-256), linked to `user_id` and bound to `company_id`.
+  - `tally.vouchers` & `tally.voucher_lines`: Double-entry financial vouchers and line items (`NUMERIC(28,10)` amounts, `is_debit` boolean).
+  - `tally.ledgers` & `tally.groups`: Master chart of accounts hierarchy and opening balances.
+  - `tally.stock_items` & `tally.godowns`: Inventory master records and storage locations.
+  - `tally.sync_cursors`: Per-tenant, per-entity `max_alter_id` monotonic watermarks.
+  - `tally.sync_runs`: Observability log tracking sync status (`running`, `completed`, `failed`), record counts, and errors.
+  - `tally.tombstones`: Active entity GUID tracking to sweep deleted vouchers, ledgers, groups, stock items, or godowns.
 
-- [`internal/agent`](file:///D:/TALLY_PROJECTS/business_data_view/internal/agent): Provides Vertex AI Gemini LLM agent integration via `google.golang.org/adk/v2` and `google.golang.org/genai`. Manages tool definitions and structured financial anomaly summaries.
-- [`internal/auth`](file:///D:/TALLY_PROJECTS/business_data_view/internal/auth): Contains [`JWTAuthMiddleware`](file:///D:/TALLY_PROJECTS/business_data_view/internal/auth/jwt_auth.go#L25-L79) for server web SPA authorization and [`ConnectorAuthMiddleware`](file:///D:/TALLY_PROJECTS/business_data_view/internal/auth/connector_auth.go#L35-L113) for high-performance connector API key verification with SHA-256 hashing and key caching.
-- [`internal/config`](file:///D:/TALLY_PROJECTS/business_data_view/internal/config): Responsible for environment variable parsing, database DSN construction, and runtime configuration validation ([`LoadConfig`](file:///D:/TALLY_PROJECTS/business_data_view/internal/config/config.go)).
-- [`internal/handler`](file:///D:/TALLY_PROJECTS/business_data_view/internal/handler): Implements all REST HTTP endpoints including [`PostVouchers`](file:///D:/TALLY_PROJECTS/business_data_view/internal/handler/ingestion.go#L20), [`TrialBalance`](file:///D:/TALLY_PROJECTS/business_data_view/internal/handler/reports.go#L40), [`Anomalies`](file:///D:/TALLY_PROJECTS/business_data_view/internal/handler/analytics.go#L18), and admin account endpoints.
-- [`internal/multisource`](file:///D:/TALLY_PROJECTS/business_data_view/internal/multisource): Constructs synthetic double-entry vouchers for non-Tally external channels such as Stripe payments, Shopify sales, and bank feeds.
-- [`internal/repl`](file:///D:/TALLY_PROJECTS/business_data_view/internal/repl): Implements the interactive terminal shell evaluator and regex-based SQL security guard [`IsQueryAllowed`](file:///D:/TALLY_PROJECTS/business_data_view/internal/repl/repl.go#L216-L246) to prevent accidental data mutation in read-only environments.
-- [`internal/service`](file:///D:/TALLY_PROJECTS/business_data_view/internal/service): Executes background reconciliation routines ([`ReconcileService`](file:///D:/TALLY_PROJECTS/business_data_view/internal/service/reconcile.go)) for monthly opening and closing ledger balances.
-- [`internal/store`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store): Core database layer exposing [`DBTX`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/store.go#L19-L23), [`WithTenantTx`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/tenant.go#L15-L34), [`IngestVoucher`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/voucher.go#L34-L337), [`IngestLedger`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/ledger.go#L14-L56), and [`ValidateDoubleEntry`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/balance.go#L12-L42).
-- [`internal/tallywire`](file:///D:/TALLY_PROJECTS/business_data_view/internal/tallywire): Defines canonical JSON wire DTO structs ([`VoucherEntry`](file:///D:/TALLY_PROJECTS/business_data_view/internal/tallywire/types.go#L57-L75), [`LedgerEntry`](file:///D:/TALLY_PROJECTS/business_data_view/internal/tallywire/types.go#L78-L95), [`CompanyEntry`](file:///D:/TALLY_PROJECTS/business_data_view/internal/tallywire/types.go#L138-L145)) transferred over HTTPS between `tally_connector` and `server`.
-- [`internal/tallyxml`](file:///D:/TALLY_PROJECTS/business_data_view/internal/tallyxml): Memory-bounded streaming XML parser ([`StreamParseVouchers`](file:///D:/TALLY_PROJECTS/business_data_view/internal/tallyxml/parser.go)) and TDL envelope generator for communicating with Tally Prime XML HTTP server.
+- **Statutory Financial Reporting Schema (`reports.*`):**
+  - `reports.trial_balance`: Aggregates opening balances, debit totals, credit totals, and net closing balances by ledger and parent group.
+  - `reports.pnl`: Computes Profit & Loss income and expenditure hierarchy.
+  - `reports.balance_sheet`: Synthesizes Assets, Liabilities, and Capital account balances.
+
+- **Compliance & Anomaly Detection Schema (`analytics.*`):**
+  - `analytics.negative_ledger_balances`: Flags accounts violating natural balance orientations (e.g., cash/bank with credit balance).
+  - `analytics.cash_vouchers_over_threshold`: Highlights cash transactions exceeding statutory thresholds (e.g. Income Tax limits).
+  - `analytics.unused_ledgers` & `analytics.unusual_voucher_amounts`: Audits inactive master ledgers and statistical transaction outliers.
+
+### 3.2 Double-Entry Invariant & Balance Triggers
+
+To guarantee financial correctness, PostgreSQL enforces double-entry balance per statement via `AFTER STATEMENT` triggers (`trg_voucher_balance_check_insert/update/delete`) defined in [`migrations/0001_init.up.sql`](file:///D:/TALLY_PROJECTS/business_data_view/migrations/0001_init.up.sql):
+$$\sum \text{Debits} - \sum \text{Credits} = 0$$
+Because the triggers evaluate after each statement, ingestion code (`IngestVoucher`) MUST insert all lines for a voucher in a single multi-row `INSERT` statement. If a statement leaves an unbalanced voucher state, PostgreSQL raises a trigger exception and aborts the statement.
 
 ---
 
-## 4. End-to-End Data Ingestion & Processing Flow
+## 4. Multi-Tenant Security & Authentication Architecture
 
-Data flows from local Tally Prime desktop installations into the PostgreSQL cloud database through a structured multi-stage pipeline:
+`business_data_view` implements end-to-end multi-tenant isolation at both the HTTP middleware layer and the database engine layer.
+
+```
+┌────────────────────────────────────────────────────────────────────────┐
+│                        MULTI-TENANT SECURITY MODEL                     │
+│                                                                        │
+│  HTTP Request (Bearer JWT / X-Connector-Key + X-Company-GUID)          │
+│                                │                                       │
+│                                ▼                                       │
+│  ┌──────────────────────────────────────────────────────────────────┐  │
+│  │ Auth Middleware (auth.JWTAuthMiddleware / ConnectorAuth)        │  │
+│  │  - Validates JWT or SHA-256 Hashed Connector Key                 │  │
+│  │  - Resolves Owner User ID and Verifies Company GUID Ownership    │  │
+│  └─────────────────────────────┬────────────────────────────────────┘  │
+│                                │                                       │
+│                                ▼                                       │
+│  ┌──────────────────────────────────────────────────────────────────┐  │
+│  │ store.WithTenantTx (Transaction Handler)                         │  │
+│  │  - Opens PostgreSQL Transaction (pgx.Tx)                         │  │
+│  │  - Executes: SET LOCAL app.company_id = 'owner_company_uuid'     │  │
+│  └─────────────────────────────┬────────────────────────────────────┘  │
+│                                │                                       │
+│                                ▼                                       │
+│  ┌──────────────────────────────────────────────────────────────────┐  │
+│  │ PostgreSQL Engine (Row-Level Security ENABLED)                   │  │
+│  │  - Policies filter ALL queries using app.company_id              │  │
+│  │  - Prevents cross-tenant data leaks at the DB protocol level     │  │
+│  └──────────────────────────────────────────────────────────────────┘  │
+└────────────────────────────────────────────────────────────────────────┘
+```
+
+### 4.1 Dual Authentication Mechanisms
+
+1. **User JWT Bearer Authentication ([`internal/auth/jwt_auth.go`](file:///D:/TALLY_PROJECTS/business_data_view/internal/auth/jwt_auth.go)):**
+   - Used by the Cloud Web SPA (`web/server`). Claims contain `user_id` and session metadata. Validated per request.
+2. **Connector Key Authentication ([`internal/auth/connector_auth.go`](file:///D:/TALLY_PROJECTS/business_data_view/internal/auth/connector_auth.go)):**
+   - Used by `tally_connector` daemons. Connector sends HTTP header `X-Connector-Key` (64-character hex string generated via `crypto/rand`).
+   - Server hashes the key with SHA-256 and matches against `tally.connector_credentials.key_hash`.
+   - Uses in-memory key caching for sub-millisecond lookup. When keys are created or revoked, [`auth.ClearKeyCache()`](file:///D:/TALLY_PROJECTS/business_data_view/internal/auth/connector_auth.go#L30-L33) purges cached credentials.
+
+### 4.2 Credential Pre-Binding & Dynamic Discovery
+
+- **Pending State:** Newly generated connector keys start in a pre-discovery state (`company_id IS NULL`).
+- **Auto-Binding:** When `tally_connector` executes its first company discovery cycle (`POST /api/v1/masters/companies`), Cloud Core validates tenant ownership, auto-binds `company_id` on the credential record, and purges the key cache.
+- **Tenant Isolation via RLS:** All multi-tenant database operations execute inside [`store.WithTenantTx`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/tenant.go#L15-L34), issuing `SET LOCAL app.company_id = '...'` before query execution.
+
+---
+
+## 5. End-to-End Data Ingestion & Processing Flow
+
+Data flows from desktop Tally Prime installations into PostgreSQL through a structured multi-stage pipeline:
 
 ```
 ┌─────────────────┐       XML / TDL       ┌──────────────────┐
@@ -105,7 +161,7 @@ Data flows from local Tally Prime desktop installations into the PostgreSQL clou
 │ Cloud Core Server (cmd/server)                             │
 │                                                            │
 │  1. ConnectorAuthMiddleware (Validate Key & Company GUID)  │
-│  2. JsonMaxBytesReader (Limit Request Size)               │
+│  2. JsonMaxBytesReader (Limit Request Body Size)           │
 │  3. Ingestion Handler (internal/handler/ingestion.go)      │
 │  4. Store WithTenantTx (Set app.company_id RLS variable)   │
 │  5. Savepoint Loop Batch Insertion                         │
@@ -123,32 +179,114 @@ Data flows from local Tally Prime desktop installations into the PostgreSQL clou
 └──────────────────────────────┴─────────────────────────────┘
 ```
 
-### 4.1 Flow Steps
+### 5.1 Step-by-Step Pipeline Execution
 
-1. **TDL Query Generation:** `tally_connector` sends TDL XML requests to Tally Prime XML HTTP port (`:9000`) requesting master entities or vouchers where `ALTERID > last_alter_id`.
-2. **Streaming Parser ([`internal/tallyxml`](file:///D:/TALLY_PROJECTS/business_data_view/internal/tallyxml/parser.go)):** XML response is processed using `xml.NewDecoder` directly from the stream, keeping memory footprint bounded ($\le 32 \text{ MB}$).
-3. **Wire Transformation ([`internal/tallywire`](file:///D:/TALLY_PROJECTS/business_data_view/internal/tallywire/types.go)):** Parsed entities are converted into strongly-typed JSON wire payloads (`VoucherEntry`, `LedgerEntry`, `CompanyEntry`, etc.).
-4. **Cloud Core Transit:** Connector posts JSON payloads over HTTPS to `cmd/server`.
-5. **Security & Authentication ([`internal/auth`](file:///D:/TALLY_PROJECTS/business_data_view/internal/auth/connector_auth.go)):** `ConnectorAuthMiddleware` validates the SHA-256 hashed connector key and verifies tenant ownership of `X-Company-GUID`.
-6. **Tenant Transaction ([`store.WithTenantTx`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/tenant.go#L15-L34)):** Opens a PostgreSQL transaction, executes `SET LOCAL app.company_id = '...'` for RLS, and inserts records.
-7. **Constraint Enforcement:** PostgreSQL deferred constraint trigger `trg_voucher_balance_check` in [`migrations/0001_init.up.sql`](file:///D:/TALLY_PROJECTS/business_data_view/migrations/0001_init.up.sql) verifies double-entry balance ($\sum \text{Debits} - \sum \text{Credits} = 0$) at commit time.
-8. **Cursor Advancement:** On successful commit, `tally.sync_cursors` is updated via [`store.SetCursor`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/cursor.go) with `MAX(alter_id)` to advance the watermark monotonically.
+1. **TDL Query Generation:** `tally_connector` issues TDL XML queries to Tally Prime (`http://localhost:9000`) requesting records where `ALTERID > last_alter_id`.
+2. **Streaming XML Parser ([`internal/tallyxml`](file:///D:/TALLY_PROJECTS/business_data_view/internal/tallyxml/parser.go)):** XML response is processed directly from `io.Reader` using `xml.NewDecoder`, keeping memory footprint bounded ($\le 32 \text{ MB}$).
+3. **Wire DTO Conversion ([`internal/tallywire`](file:///D:/TALLY_PROJECTS/business_data_view/internal/tallywire/types.go)):** Entities map to canonical JSON structs (`VoucherEntry`, `LedgerEntry`, `CompanyEntry`).
+4. **HTTPS Transport:** Payloads are posted to `cmd/server` with request body limits enforced via `http.MaxBytesReader`.
+5. **Auth & RLS Context:** `ConnectorAuthMiddleware` validates the connector key, resolves `user_id` and `company_id`, and opens a tenant transaction (`store.WithTenantTx`).
+6. **Savepoint Loop & Batch Ingestion:** Vouchers insert in savepoint loops (`spTx := tx.Begin()`). Failed individual records trigger savepoint rollback without failing the entire transaction.
+7. **Constraint Validation:** Deferred trigger `trg_voucher_balance_check` verifies double-entry balance upon commit.
+8. **Monotonic Watermark Advancement:** [`store.SetCursor`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/cursor.go) updates `tally.sync_cursors` with `MAX(alter_id)` across the batch.
 
 ---
 
-## 5. Major Architectural Trade-Offs
+## 6. Multi-Source Ingestion Engine (Stripe, Shopify, Bank Feeds)
+
+In addition to Tally Prime ETL, `business_data_view` supports non-Tally external channels via [`internal/multisource`](file:///D:/TALLY_PROJECTS/business_data_view/internal/multisource):
+
+- **Synthetic Voucher Generation:** Stripe charges, Shopify sales orders, and CSV bank feed statements are converted into synthetic double-entry `VoucherEntry` structs.
+- **Unified Pipeline Enforcement:** Synthetic vouchers pass through the exact same transactional store functions ([`store.IngestVoucher`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/voucher.go#L34-L337)), decimal precision checks ([`apd/v3`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/balance.go#L8)), and deferred database balance triggers as native Tally vouchers.
+
+---
+
+## 7. Vertex AI LLM Agent & Executive Audit Digest Engine
+
+The application includes an AI audit digest service in [`internal/agent`](file:///D:/TALLY_PROJECTS/business_data_view/internal/agent) built using the Google Go ADK v2 (`google.golang.org/adk/v2`) and `google.golang.org/genai`:
+
+- **LLM Tool Functions:** The agent is equipped with structured tool definitions allowing it to fetch live financial reporting views (`get_trial_balance`) and compliance views (`get_anomalies`).
+- **Audit Digest Generation:** Triggered via `POST /api/v1/ai/digest`, the agent analyzes trial balance imbalances, cash transaction threshold violations, and statistical outliers to produce executive audit summaries.
+
+---
+
+## 8. Frontend Architecture & Web UI
+
+`business_data_view` embeds two independent web frontends compiled into Go binaries via `//go:embed all:dist`:
+
+```
+web/
+├── server/     -> SvelteKit static SPA (embedded in server.exe)
+└── connector/  -> Vite SPA (embedded in tally_connector.exe)
+```
+
+### 8.1 Frontends Overview
+
+1. **Server Reporting Portal ([`web/server`](file:///D:/TALLY_PROJECTS/business_data_view/web/server)):**
+   - SvelteKit static SPA providing executive dashboards, trial balance, P&L, balance sheet, and compliance analytics UI.
+   - **Auth & Route Guards:** Validates JWT bearer tokens. Implements a global 401 interceptor in [`web/server/src/lib/api.ts`](file:///D:/TALLY_PROJECTS/business_data_view/web/server/src/lib/api.ts) that clears expired tokens and redirects using SvelteKit `base` path (`$app/paths`).
+2. **Connector Control Panel ([`web/connector`](file:///D:/TALLY_PROJECTS/business_data_view/web/connector)):**
+   - Vite SPA running locally on port `:9090`. Uses 64-hex Connector API Key authentication in [`web/connector/src/lib/connector_api.ts`](file:///D:/TALLY_PROJECTS/business_data_view/web/connector/src/lib/connector_api.ts).
+3. **Svelte 5 Reactive Framework:**
+   - Component state uses Svelte 5 Runes (`$state`, `$derived`, `$effect`).
+   - Context-guarded API calls (`if (!companyId) return;`) prevent un-scoped initial requests.
+   - All page components implement the route completeness triad: Real Data Fetch, Loading Skeleton, and Diagnostic Error Panel.
+
+---
+
+## 9. Major Architectural Trade-Offs
 
 | Decision | Chosen Approach | Alternative Considered | Rationale & Technical Trade-Off |
 | :--- | :--- | :--- | :--- |
 | **ORM vs Raw SQL** | Handwritten SQL + [`pgx/v5`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/store.go) | GORM / Ent / SQLBoiler | Maximizes SQL control, exact execution plans, deferred triggers, and RLS session variable support. Requires manual column scanning. |
 | **Transaction Interface** | [`DBTX`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/store.go#L19-L23) without `CopyFrom` | Standard `*sql.DB` or `CopyFrom` | `CopyFrom` binary protocol corrupts savepoint transaction protocol state in pgx on error. Savepoints use batch parameterized `Exec`. |
 | **Money Representation** | [`apd.Decimal`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/balance.go) + `NUMERIC(28,10)` | `float64` or Minor Units (paisa) | Absolute precision for multi-currency, tax fractions (GST/TDS), and large trial balance aggregations without integer overflow or rounding float errors. |
-| **Frontend Embedding** | `//go:embed` Svelte SPA | Separate Node.js web server | Single-binary deployment (`server.exe` and `tally_connector.exe`), simplified ops, zero external web server dependencies. |
+| **Frontend Embedding** | `//go:embed` Svelte SPAs | Separate Node.js web server | Single-binary deployment (`server.exe` and `tally_connector.exe`), simplified ops, zero external web server dependencies. |
 | **Sync Protocol** | Incremental `AlterID` Polling | Real-time Webhooks / Sockets | Tally Prime desktop has no outbound webhook support. Polling `AlterID` watermarks provides robust delta sync with zero data loss. |
 
 ---
 
-## 6. Directory Map & Code Symbol Index
+## 10. Testing Architecture, Quality Enforcement & Developer Tooling
+
+The repository enforces strict testing standards and quality gates:
+
+### 10.1 Build Tag Separation
+
+- **In-Memory Unit Tests (`go test ./...`):** Plain unit tests run fast in memory without external database or network dependencies.
+- **Database Integration Tests (`//go:build integration`):** Dials a real PostgreSQL test database (`TEST_DATABASE_URL`) to verify store operations, savepoint loops, and RLS policies.
+- **End-to-End Pipeline Tests (`//go:build e2e`):** Tests full HTTP ingestion pipelines from `tally_connector` through `cmd/server` to PostgreSQL.
+
+### 10.2 Quality Gates & Diagnostics
+
+- **Go Race Detector:** All packages MUST pass `go test -race ./...` cleanly.
+- **Diagnostic Tooling ([`scripts/`](file:///D:/TALLY_PROJECTS/business_data_view/scripts)):**
+  - `check_tally_stats.go`: Inspects ledger and voucher line counts across sync runs.
+  - `check_db_queries.go`: Validates SQL query execution plans and index usage.
+  - `check_ledger_guids.go` & `check_voucher_lines.go`: Diagnoses ledger GUID integrity and double-entry line balance consistency.
+
+---
+
+## 11. Runtime Configuration & Environment Variables Reference
+
+Configuration is managed via [`internal/config`](file:///D:/TALLY_PROJECTS/business_data_view/internal/config) which reads from environment variables or a `.env` file:
+
+| Variable | Scope / Target | Description & Default Value |
+| :--- | :--- | :--- |
+| `DATABASE_URL` | Server / REPL / Seed | PostgreSQL primary connection string (`postgres://user:pass@localhost:5432/finance_platform`). |
+| `MIGRATION_DATABASE_URL` | Migrator | Elevated privilege connection string for applying DDL migrations. |
+| `TEST_DATABASE_URL` | Integration Tests | Isolated database instance for running `//go:build integration` tests. |
+| `PORT` | Cloud Core Server | HTTP listening port for `server.exe` (Default: `8080`). |
+| `JWT_SECRET` | Cloud Core Server | Secret key for signing and verifying user JWT authentication tokens. |
+| `ALLOW_DEMO_MODE` | Cloud Core Server | Boolean flag enabling unauthenticated anonymous read-only access for demo viewing. |
+| `CLOUD_URL` | Tally Connector | Target URL of Cloud Core API (`http://localhost:8080`). |
+| `TALLY_URL` | Tally Connector | Local Tally Prime XML HTTP endpoint (`http://localhost:9000`). |
+| `CONNECTOR_API_KEY` | Tally Connector | 64-character hex authentication API key matching `tally.connector_credentials`. |
+| `GOOGLE_CLOUD_PROJECT` | AI Agent | GCP Project ID for Vertex AI Gemini agent authentication. |
+| `GEMINI_MODEL` | AI Agent | Vertex AI Gemini model identifier (Default: `gemini-3.6-flash`). |
+
+---
+
+## 12. Directory Map & Direct Symbol Index
 
 ```
 business_data_view/
@@ -168,16 +306,20 @@ business_data_view/
 │   ├── store/       -> Store, DBTX, WithTenantTx, IngestVoucher, IngestLedger
 │   ├── tallywire/   -> VoucherEntry, LedgerEntry, CompanyEntry DTOs
 │   └── tallyxml/    -> StreamParseVouchers, ParseCompanyDiscovery streaming XML
-├── migrations/      -> Embedded SQL migrations (0001_init.up.sql - 0006_credential_user_id.up.sql)
+├── migrations/      -> Embedded SQL migrations (0001_init.up.sql - 0008_fix_godown_tombstone_constraint.up.sql)
+├── scripts/         -> Diagnostic shell utilities (check_tally_stats, check_db_queries, etc.)
+├── tests/           -> Live Tally Prime and integration test suites
 └── web/
     ├── server/      -> Reporting Portal SvelteKit SPA (embedded in server.exe)
     └── connector/   -> Local Control Panel Vite SPA (embedded in tally_connector.exe)
 ```
 
-### 6.1 Direct Symbol Links
+### 12.1 Direct Code Symbol Index
 
-- **Database Store:** [`store.Store`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/store.go#L26-L28), [`store.DBTX`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/store.go#L19-L23), [`store.WithTenantTx`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/tenant.go#L15-L34), [`store.ValidateDoubleEntry`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/balance.go#L12-L42), [`store.IngestVoucher`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/voucher.go#L34-L337).
+- **Database Store & Transactions:** [`store.Store`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/store.go#L26-L28), [`store.DBTX`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/store.go#L19-L23), [`store.WithTenantTx`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/tenant.go#L15-L34), [`store.ValidateDoubleEntry`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/balance.go#L12-L42), [`store.IngestVoucher`](file:///D:/TALLY_PROJECTS/business_data_view/internal/store/voucher.go#L34-L337).
 - **Authentication & Security:** [`auth.JWTAuthMiddleware`](file:///D:/TALLY_PROJECTS/business_data_view/internal/auth/jwt_auth.go#L25-L79), [`auth.ConnectorAuthMiddleware`](file:///D:/TALLY_PROJECTS/business_data_view/internal/auth/connector_auth.go#L35-L113), [`auth.ClearKeyCache`](file:///D:/TALLY_PROJECTS/business_data_view/internal/auth/connector_auth.go#L30-L33).
-- **XML Parsing & Wire Format:** [`tallyxml.StreamParseVouchers`](file:///D:/TALLY_PROJECTS/business_data_view/internal/tallyxml/parser.go), [`tallyxml.ParseCompanyDiscovery`](file:///D:/TALLY_PROJECTS/business_data_view/internal/tallyxml/company.go), [`tallywire.VoucherEntry`](file:///D:/TALLY_PROJECTS/business_data_view/internal/tallywire/types.go#L57-L75).
+- **XML Parsing & Wire Contracts:** [`tallyxml.StreamParseVouchers`](file:///D:/TALLY_PROJECTS/business_data_view/internal/tallyxml/parser.go), [`tallyxml.ParseCompanyDiscovery`](file:///D:/TALLY_PROJECTS/business_data_view/internal/tallyxml/company.go), [`tallywire.VoucherEntry`](file:///D:/TALLY_PROJECTS/business_data_view/internal/tallywire/types.go#L57-L75).
 - **HTTP Handlers:** [`handler.PostVouchers`](file:///D:/TALLY_PROJECTS/business_data_view/internal/handler/ingestion.go#L20), [`handler.TrialBalance`](file:///D:/TALLY_PROJECTS/business_data_view/internal/handler/reports.go#L40), [`handler.Anomalies`](file:///D:/TALLY_PROJECTS/business_data_view/internal/handler/analytics.go#L18).
-- **Database Migrations:** [`migrations/0001_init.up.sql`](file:///D:/TALLY_PROJECTS/business_data_view/migrations/0001_init.up.sql) (PostgreSQL RLS setup & deferred balance trigger `trg_voucher_balance_check`).
+- **Multi-Source & AI Agent:** [`multisource.BuildStripeVouchers`](file:///D:/TALLY_PROJECTS/business_data_view/internal/multisource/multisource.go), [`agent.GenerateAuditDigest`](file:///D:/TALLY_PROJECTS/business_data_view/internal/agent/agent.go).
+- **Database Migrations:** [`migrations/0001_init.up.sql`](file:///D:/TALLY_PROJECTS/business_data_view/migrations/0001_init.up.sql) (PostgreSQL RLS setup & deferred balance trigger `trg_voucher_balance_check`), [`migrations/embed.go`](file:///D:/TALLY_PROJECTS/business_data_view/migrations/embed.go).
+- **Frontend Clients:** [`web/server/src/lib/api.ts`](file:///D:/TALLY_PROJECTS/business_data_view/web/server/src/lib/api.ts) (Global 401 interceptor & JWT auth), [`web/connector/src/lib/connector_api.ts`](file:///D:/TALLY_PROJECTS/business_data_view/web/connector/src/lib/connector_api.ts) (Connector Key auth).

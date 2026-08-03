@@ -24,13 +24,14 @@ func ValidateDoubleEntry(entries []tallywire.LedgerLine) error {
 		}
 		
 		side := strings.ToLower(strings.TrimSpace(entry.Side))
+		var condArith apd.Condition
 		if side == "credit" {
-			_, err = ctx.Sub(sum, sum, amt) // Subtract credits
+			condArith, err = ctx.Sub(sum, sum, amt) // Subtract credits
 		} else {
-			_, err = ctx.Add(sum, sum, amt) // Add debits
+			condArith, err = ctx.Add(sum, sum, amt) // Add debits
 		}
-		if err != nil {
-			return fmt.Errorf("arithmetic error on line %d: %w", i, err)
+		if err != nil || condArith.Any() {
+			return fmt.Errorf("arithmetic error (cond: %v) on line %d: %w", condArith, i, err)
 		}
 	}
 

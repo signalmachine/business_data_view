@@ -13,27 +13,35 @@ export interface TrialBalanceNode {
     name: string;
     parent?: string;
     is_ledger: boolean;
-    opening_balance: number;
+    opening_balance: number | string;
     opening_type: 'Dr' | 'Cr';
-    debit_total: number;
-    credit_total: number;
-    closing_balance: number;
+    debit_total: number | string;
+    credit_total: number | string;
+    closing_debit?: number | string;
+    closing_credit?: number | string;
+    closing_balance: number | string;
     closing_type: 'Dr' | 'Cr';
     children?: TrialBalanceNode[];
 }
 
+export interface PnLSectionItem {
+    name: string;
+    parent_group?: string;
+    amount: number | string;
+}
+
 export interface PnLSection {
     section_name: string;
-    total: number;
-    items: { name: string; amount: number }[];
+    total: number | string;
+    items: PnLSectionItem[];
 }
 
 export interface PnLReport {
     sales_revenue: PnLSection;
     cost_of_goods_sold: PnLSection;
-    gross_profit: number;
+    gross_profit: number | string;
     indirect_expenses: PnLSection;
-    net_profit: number;
+    net_profit: number | string;
 }
 
 export interface BalanceSheetReport {

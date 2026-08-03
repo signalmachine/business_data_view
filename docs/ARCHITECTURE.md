@@ -9,7 +9,7 @@ This document provides a comprehensive technical reference for the **Business Da
 1. **Schema-First Relational Model:** The PostgreSQL relational schema in `tally` is the primary domain representation. Application logic is built around PostgreSQL views, indexes, and constraint triggers.
 2. **Raw SQL & Native `pgx/v5`:** No ORM, no repository pattern, no DDD wrappers. Interactivity uses native `github.com/jackc/pgx/v5` (`*pgxpool.Pool` and `pgx.Tx`) over binary protocol with `DBTX` interface abstraction.
 3. **Paisa-Precision Arithmetic:** All monetary amounts are stored in PostgreSQL as `NUMERIC(28,10)` and processed in Go using `github.com/cockroachdb/apd/v3` with precision 34 to eliminate floating-point rounding errors.
-4. **Database-Level Double-Entry Enforcement:** Invariant $\sum \text{Debits} - \sum \text{Credits} = 0$ is guaranteed at transaction commit time by a deferred constraint trigger (`trg_voucher_balance_check`).
+4. **Database-Level Double-Entry Enforcement:** Invariant $\sum \text{Debits} - \sum \text{Credits} = 0$ is guaranteed per statement by PostgreSQL `AFTER STATEMENT` triggers (`trg_voucher_balance_check_insert`, `trg_voucher_balance_check_update`, `trg_voucher_balance_check_delete`). Ingestion logic batch-inserts all lines for a voucher in a single statement.
 
 ---
 
@@ -62,7 +62,7 @@ PostgreSQL Row-Level Security (RLS) is enabled across all multi-tenant tables.
 
 ## 4. Double-Entry Constraint Trigger Mechanics
 
-To ensure no unbalanced voucher can ever be committed to the database, a statement-level deferred constraint trigger is registered on `tally.voucher_lines`:
+To ensure no unbalanced voucher can ever be committed to the database, statement-level `AFTER STATEMENT` triggers are registered on `tally.voucher_lines` for `INSERT`, `UPDATE`, and `DELETE` operations:
 
 ```sql
 CREATE OR REPLACE FUNCTION tally.fn_check_voucher_balance() RETURNS TRIGGER AS $$
@@ -70,17 +70,31 @@ DECLARE
     unbalanced_guid UUID;
     imbalance NUMERIC(28,10);
 BEGIN
-    SELECT vl.voucher_guid, SUM(CASE WHEN vl.side = 'debit' THEN vl.amount ELSE -vl.amount END)
-    INTO unbalanced_guid, imbalance
-    FROM tally.voucher_lines vl
-    WHERE vl.voucher_guid IN (
-        SELECT voucher_guid FROM new_table
-        UNION
-        SELECT voucher_guid FROM old_table
-    )
-    GROUP BY vl.company_id, vl.voucher_guid
-    HAVING SUM(CASE WHEN vl.side = 'debit' THEN vl.amount ELSE -vl.amount END) <> 0
-    LIMIT 1;
+    IF (TG_OP = 'INSERT') THEN
+        SELECT vl.voucher_guid, SUM(CASE WHEN vl.side = 'debit' THEN vl.amount ELSE -vl.amount END)
+        INTO unbalanced_guid, imbalance
+        FROM tally.voucher_lines vl
+        WHERE vl.voucher_guid IN (SELECT voucher_guid FROM new_table)
+        GROUP BY vl.company_id, vl.voucher_guid
+        HAVING SUM(CASE WHEN vl.side = 'debit' THEN vl.amount ELSE -vl.amount END) <> 0
+        LIMIT 1;
+    ELSIF (TG_OP = 'UPDATE') THEN
+        SELECT vl.voucher_guid, SUM(CASE WHEN vl.side = 'debit' THEN vl.amount ELSE -vl.amount END)
+        INTO unbalanced_guid, imbalance
+        FROM tally.voucher_lines vl
+        WHERE vl.voucher_guid IN (SELECT voucher_guid FROM new_table UNION SELECT voucher_guid FROM old_table)
+        GROUP BY vl.company_id, vl.voucher_guid
+        HAVING SUM(CASE WHEN vl.side = 'debit' THEN vl.amount ELSE -vl.amount END) <> 0
+        LIMIT 1;
+    ELSIF (TG_OP = 'DELETE') THEN
+        SELECT vl.voucher_guid, SUM(CASE WHEN vl.side = 'debit' THEN vl.amount ELSE -vl.amount END)
+        INTO unbalanced_guid, imbalance
+        FROM tally.voucher_lines vl
+        WHERE vl.voucher_guid IN (SELECT voucher_guid FROM old_table)
+        GROUP BY vl.company_id, vl.voucher_guid
+        HAVING SUM(CASE WHEN vl.side = 'debit' THEN vl.amount ELSE -vl.amount END) <> 0
+        LIMIT 1;
+    END IF;
 
     IF unbalanced_guid IS NOT NULL THEN
         RAISE EXCEPTION 'Voucher % is unbalanced by %', unbalanced_guid, imbalance;
@@ -89,14 +103,25 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE CONSTRAINT TRIGGER trg_voucher_balance_check
-AFTER INSERT OR UPDATE OR DELETE ON tally.voucher_lines
-DEFERRABLE INITIALLY DEFERRED
+CREATE TRIGGER trg_voucher_balance_check_insert
+AFTER INSERT ON tally.voucher_lines
+REFERENCING NEW TABLE AS new_table
 FOR EACH STATEMENT
+EXECUTE FUNCTION tally.fn_check_voucher_balance();
+
+CREATE TRIGGER trg_voucher_balance_check_update
+AFTER UPDATE ON tally.voucher_lines
 REFERENCING NEW TABLE AS new_table OLD TABLE AS old_table
+FOR EACH STATEMENT
+EXECUTE FUNCTION tally.fn_check_voucher_balance();
+
+CREATE TRIGGER trg_voucher_balance_check_delete
+AFTER DELETE ON tally.voucher_lines
+REFERENCING OLD TABLE AS old_table
+FOR EACH STATEMENT
 EXECUTE FUNCTION tally.fn_check_voucher_balance();
 ```
-- **Transition Table Optimization:** By referencing `new_table` and `old_table`, balance verification is scoped strictly to vouchers modified in the current transaction statement, avoiding full-table scans.
+- **Transition Table Optimization:** By referencing `new_table` and `old_table`, balance verification is scoped strictly to vouchers modified in the current statement, avoiding full-table scans. Because these triggers fire immediately after each statement, application ingestion routines (e.g. `IngestVoucher`) MUST insert all lines of a voucher in a single multi-row `INSERT` statement.
 
 ---
 

@@ -433,11 +433,22 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE CONSTRAINT TRIGGER trg_voucher_balance_check
-AFTER INSERT OR UPDATE OR DELETE ON tally.voucher_lines
-DEFERRABLE INITIALLY DEFERRED
+CREATE TRIGGER trg_voucher_balance_check_insert
+AFTER INSERT ON tally.voucher_lines
+REFERENCING NEW TABLE AS new_table
 FOR EACH STATEMENT
+EXECUTE FUNCTION tally.fn_check_voucher_balance();
+
+CREATE TRIGGER trg_voucher_balance_check_update
+AFTER UPDATE ON tally.voucher_lines
 REFERENCING NEW TABLE AS new_table OLD TABLE AS old_table
+FOR EACH STATEMENT
+EXECUTE FUNCTION tally.fn_check_voucher_balance();
+
+CREATE TRIGGER trg_voucher_balance_check_delete
+AFTER DELETE ON tally.voucher_lines
+REFERENCING OLD TABLE AS old_table
+FOR EACH STATEMENT
 EXECUTE FUNCTION tally.fn_check_voucher_balance();
 ```
 
@@ -548,7 +559,7 @@ CREATE POLICY tenant_company_access_isolation ON tally.company_access
    # Apply migration using golang-migrate or raw psql
    psql -h localhost -U postgres -d finance_platform -f migrations/0001_init.up.sql
    ```
-2. **Double-Entry Constraint Checks:** Write a Go test executing a raw native `pgx` transaction containing a voucher write, confirming that non-negative CHECK constraints, composite PKs, foreign keys, and `trg_voucher_balance_check` act as expected.
+2. **Double-Entry Constraint Checks:** Write a Go test executing a raw native `pgx` transaction containing a voucher write, confirming that non-negative CHECK constraints, composite PKs, foreign keys, and `trg_voucher_balance_check_insert/update/delete` act as expected.
 3. **RLS Structural Invariant Check:** Execute an invariant query in CI asserting that all tenant tables in `tally` have RLS enabled and are protected:
    ```sql
    SELECT c.relname

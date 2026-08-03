@@ -119,26 +119,11 @@ func IngestVoucher(ctx context.Context, db DBTX, companyID uuid.UUID, v tallywir
 		return "", fmt.Errorf("failed to delete existing inventory lines: %w", err)
 	}
 
-	// Ensure double-entry balancing for the voucher prior to DB line insertion
-	var totalDebits, totalCredits apd.Decimal
-	apdCtx := apd.BaseContext.WithPrecision(34)
-	for i, l := range v.Lines {
-		dAmt, condLine, parseErr := apd.NewFromString(l.Amount)
-		if parseErr != nil || condLine.Any() {
-			return "", fmt.Errorf("invalid decimal amount %q (cond: %v) on line %d: %w", l.Amount, condLine, i, parseErr)
+	// Ensure double-entry balancing for non-cancelled vouchers prior to DB line insertion
+	if !v.IsCancelled {
+		if err := ValidateDoubleEntry(v.Lines); err != nil {
+			return "", err
 		}
-		if l.Side == "debit" {
-			_, _ = apdCtx.Add(&totalDebits, &totalDebits, dAmt)
-		} else {
-			_, _ = apdCtx.Add(&totalCredits, &totalCredits, dAmt)
-		}
-	}
-
-	diff := apd.New(0, 0)
-	_, _ = apdCtx.Sub(diff, &totalDebits, &totalCredits)
-
-	if !diff.IsZero() && len(v.Lines) > 0 {
-		return "", fmt.Errorf("imbalanced voucher lines for GUID %s: debits %s != credits %s (diff: %s)", voucherGUID, totalDebits.String(), totalCredits.String(), diff.String())
 	}
 
 	lineRows := make([][]any, len(v.Lines))
@@ -162,11 +147,13 @@ func IngestVoucher(ctx context.Context, db DBTX, companyID uuid.UUID, v tallywir
 		}
 
 		if lineLedgerName != "" {
-			_, _ = db.Exec(ctx, `
+			if _, err := db.Exec(ctx, `
 				INSERT INTO tally.ledgers (company_id, ledger_guid, data_source, name, parent_group)
 				VALUES ($1, $2, $3, $4, 'Suspense Accounts')
 				ON CONFLICT (company_id, ledger_guid) DO NOTHING
-			`, companyID, lGUID, dataSource, lineLedgerName)
+			`, companyID, lGUID, dataSource, lineLedgerName); err != nil {
+				return "", fmt.Errorf("failed to auto-create ledger %q: %w", lineLedgerName, err)
+			}
 		}
 
 		dAmt, cond, parseErr := apd.NewFromString(line.Amount)
@@ -181,6 +168,9 @@ func IngestVoucher(ctx context.Context, db DBTX, companyID uuid.UUID, v tallywir
 	}
 
 	if len(lineRows) > 0 {
+		// CRITICAL: All lines for a voucher MUST be inserted in a single multi-row INSERT statement.
+		// PostgreSQL triggers on tally.voucher_lines are AFTER STATEMENT (not DEFERRED).
+		// Splitting this into per-row Exec calls will trigger spurious "unbalanced voucher" exceptions.
 		var sb strings.Builder
 		sb.WriteString(`INSERT INTO tally.voucher_lines (company_id, voucher_guid, line_order, ledger_guid, ledger_name, amount, is_deemed_positive, side, narration) VALUES `)
 		args := make([]any, 0, len(lineRows)*9)
@@ -265,8 +255,18 @@ func IngestVoucher(ctx context.Context, db DBTX, companyID uuid.UUID, v tallywir
 			return "", fmt.Errorf("invalid amount %q on inventory line %d: %w", item.Amount, invIdx, err)
 		}
 
+		var rateAmtVal *string
+		if item.RateAmount != nil && strings.TrimSpace(*item.RateAmount) != "" {
+			rateAmt, condRate, errRate := apd.NewFromString(*item.RateAmount)
+			if errRate != nil || condRate.Any() {
+				return "", fmt.Errorf("invalid rate_amount %q on inventory line %d: cond=%v err=%w", *item.RateAmount, invIdx, condRate, errRate)
+			}
+			s := rateAmt.String()
+			rateAmtVal = &s
+		}
+
 		invRows = append(invRows, []any{
-			companyID, voucherGUID, invOrder, itemGUID, item.StockItemName, bQty.String(), aQty.String(), item.RateAmount, item.RateUnit, amt.String(), item.IsDeemedPositive,
+			companyID, voucherGUID, invOrder, itemGUID, item.StockItemName, bQty.String(), aQty.String(), rateAmtVal, item.RateUnit, amt.String(), item.IsDeemedPositive,
 		})
 
 		for batchIdx, batch := range item.BatchAllocations {

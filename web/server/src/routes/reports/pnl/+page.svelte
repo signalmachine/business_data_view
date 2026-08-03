@@ -1,16 +1,70 @@
 <script lang="ts">
     import { appState } from '$lib/stores.svelte';
     import { api } from '$lib/api';
-    import type { PnLReport } from '$lib/types';
+    import type { PnLReport, PnLSection } from '$lib/types';
     import Table from '$lib/components/Table.svelte';
     import Badge from '$lib/components/Badge.svelte';
     import ExportToolbar from '$lib/components/ExportToolbar.svelte';
+    import PeriodPicker from '$lib/components/PeriodPicker.svelte';
 
     let pnlData = $state<PnLReport | null>(null);
     let loading = $state(false);
     let errorMessage = $state('');
+    let viewMode = $state<'group' | 'ledger'>('group');
+    let hideZeroBalances = $state<boolean>(false);
 
-    $effect(() => {
+    interface DisplayItem {
+        name: string;
+        parentGroup?: string;
+        amount: number | string;
+        isGroup: boolean;
+    }
+
+    function processSectionItems(section: PnLSection | undefined, mode: 'group' | 'ledger'): DisplayItem[] {
+        if (!section || !section.items || section.items.length === 0) return [];
+
+        let result: DisplayItem[] = [];
+
+        if (mode === 'ledger') {
+            result = section.items.map(item => ({
+                name: item.name,
+                parentGroup: item.parent_group,
+                amount: item.amount,
+                isGroup: false
+            }));
+        } else {
+            const groupMap = new Map<string, number>();
+            const groupOrder: string[] = [];
+
+            for (const item of section.items) {
+                const groupName = item.parent_group?.trim() || 'General';
+                const amt = Number(item.amount || 0);
+                if (!groupMap.has(groupName)) {
+                    groupMap.set(groupName, 0);
+                    groupOrder.push(groupName);
+                }
+                groupMap.set(groupName, (groupMap.get(groupName) || 0) + amt);
+            }
+
+            result = groupOrder.map(groupName => ({
+                name: groupName,
+                amount: groupMap.get(groupName) || 0,
+                isGroup: true
+            }));
+        }
+
+        if (hideZeroBalances) {
+            result = result.filter(item => Math.abs(Number(item.amount || 0)) > 0.001);
+        }
+
+        return result;
+    }
+
+    let salesRevenueItems = $derived(processSectionItems(pnlData?.sales_revenue, viewMode));
+    let cogsItems = $derived(processSectionItems(pnlData?.cost_of_goods_sold, viewMode));
+    let indirectExpenseItems = $derived(processSectionItems(pnlData?.indirect_expenses, viewMode));
+
+    function loadData() {
         const companyId = appState.activeCompanyId;
         if (!companyId) return;
 
@@ -27,7 +81,21 @@
             .finally(() => {
                 loading = false;
             });
+    }
+
+    $effect(() => {
+        const companyId = appState.activeCompanyId;
+        const fromDate = appState.fromDate;
+        const toDate = appState.toDate;
+        if (!companyId) return;
+        loadData();
     });
+
+    function formatNum(val: number | string | undefined): string {
+        const num = Number(val || 0);
+        if (isNaN(num) || num === 0) return '0.00';
+        return num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
 
     function exportCSV() {
         if (!pnlData) return;
@@ -40,32 +108,29 @@
             '"INCOME / REVENUE FROM OPERATIONS","",""'
         ];
 
-        if (pnlData.sales_revenue?.items) {
-            pnlData.sales_revenue.items.forEach(item => {
-                rows.push(`"${(item.name || '').replace(/"/g, '""')}","${(item.amount || 0).toFixed(2)}",""`);
-            });
-        }
-        rows.push(`"Gross Operating Revenue","","${(pnlData.sales_revenue?.total || 0).toFixed(2)}"`);
+        salesRevenueItems.forEach(item => {
+            const label = item.isGroup ? item.name : `${item.name}${item.parentGroup ? ` (${item.parentGroup})` : ''}`;
+            rows.push(`"${label.replace(/"/g, '""')}","${formatNum(item.amount)}",""`);
+        });
+        rows.push(`"Gross Operating Revenue","","${formatNum(pnlData.sales_revenue?.total)}"`);
 
         rows.push('"COST OF GOODS SOLD & DIRECT EXPENSES","",""');
-        if (pnlData.cost_of_goods_sold?.items) {
-            pnlData.cost_of_goods_sold.items.forEach(item => {
-                rows.push(`"${(item.name || '').replace(/"/g, '""')}","${(item.amount || 0).toFixed(2)}",""`);
-            });
-        }
-        rows.push(`"Total Direct Costs","","${(pnlData.cost_of_goods_sold?.total || 0).toFixed(2)}"`);
+        cogsItems.forEach(item => {
+            const label = item.isGroup ? item.name : `${item.name}${item.parentGroup ? ` (${item.parentGroup})` : ''}`;
+            rows.push(`"${label.replace(/"/g, '""')}","${formatNum(item.amount)}",""`);
+        });
+        rows.push(`"Total Direct Costs","","${formatNum(pnlData.cost_of_goods_sold?.total)}"`);
 
-        rows.push(`"GROSS PROFIT MARGIN","","${(pnlData.gross_profit || 0).toFixed(2)}"`);
+        rows.push(`"GROSS PROFIT MARGIN","","${formatNum(pnlData.gross_profit)}"`);
 
         rows.push('"INDIRECT OPERATING EXPENSES","",""');
-        if (pnlData.indirect_expenses?.items) {
-            pnlData.indirect_expenses.items.forEach(item => {
-                rows.push(`"${(item.name || '').replace(/"/g, '""')}","${(item.amount || 0).toFixed(2)}",""`);
-            });
-        }
-        rows.push(`"Total Operating Overhead","","${(pnlData.indirect_expenses?.total || 0).toFixed(2)}"`);
+        indirectExpenseItems.forEach(item => {
+            const label = item.isGroup ? item.name : `${item.name}${item.parentGroup ? ` (${item.parentGroup})` : ''}`;
+            rows.push(`"${label.replace(/"/g, '""')}","${formatNum(item.amount)}",""`);
+        });
+        rows.push(`"Total Operating Overhead","","${formatNum(pnlData.indirect_expenses?.total)}"`);
 
-        rows.push(`"NET OPERATING PROFIT BEFORE TAX","","${(pnlData.net_profit || 0).toFixed(2)}"`);
+        rows.push(`"NET OPERATING PROFIT BEFORE TAX","","${formatNum(pnlData.net_profit)}"`);
 
         const csvContent = rows.join('\n');
         const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -103,17 +168,17 @@
                     <td></td>
                     <td></td>
                 </tr>
-                ${pnlData.sales_revenue?.items ? pnlData.sales_revenue.items.map(item => `
+                ${salesRevenueItems.map(item => `
                     <tr>
-                        <td style="padding-left: 20px;">${item.name}</td>
-                        <td style="text-align: right;">${(item.amount || 0).toFixed(2)}</td>
+                        <td style="padding-left: 20px;">${item.name}${!item.isGroup && item.parentGroup ? ` (${item.parentGroup})` : ''}</td>
+                        <td style="text-align: right;">${formatNum(item.amount)}</td>
                         <td></td>
                     </tr>
-                `).join('') : ''}
+                `).join('')}
                 <tr style="font-weight: bold;">
                     <td>Gross Operating Revenue</td>
                     <td></td>
-                    <td style="text-align: right;">${(pnlData.sales_revenue?.total || 0).toFixed(2)}</td>
+                    <td style="text-align: right;">${formatNum(pnlData.sales_revenue?.total)}</td>
                 </tr>
 
                 <tr style="font-weight: bold; background-color: #f1f5f9;">
@@ -121,23 +186,23 @@
                     <td></td>
                     <td></td>
                 </tr>
-                ${pnlData.cost_of_goods_sold?.items ? pnlData.cost_of_goods_sold.items.map(item => `
+                ${cogsItems.map(item => `
                     <tr>
-                        <td style="padding-left: 20px;">${item.name}</td>
-                        <td style="text-align: right;">${(item.amount || 0).toFixed(2)}</td>
+                        <td style="padding-left: 20px;">${item.name}${!item.isGroup && item.parentGroup ? ` (${item.parentGroup})` : ''}</td>
+                        <td style="text-align: right;">${formatNum(item.amount)}</td>
                         <td></td>
                     </tr>
-                `).join('') : ''}
+                `).join('')}
                 <tr style="font-weight: bold;">
                     <td>Total Direct Costs</td>
                     <td></td>
-                    <td style="text-align: right;">${(pnlData.cost_of_goods_sold?.total || 0).toFixed(2)}</td>
+                    <td style="text-align: right;">${formatNum(pnlData.cost_of_goods_sold?.total)}</td>
                 </tr>
 
                 <tr style="font-weight: bold; background-color: #e0e7ff;">
                     <td>GROSS PROFIT MARGIN</td>
                     <td></td>
-                    <td style="text-align: right;">${(pnlData.gross_profit || 0).toFixed(2)}</td>
+                    <td style="text-align: right;">${formatNum(pnlData.gross_profit)}</td>
                 </tr>
 
                 <tr style="font-weight: bold; background-color: #f1f5f9;">
@@ -145,23 +210,23 @@
                     <td></td>
                     <td></td>
                 </tr>
-                ${pnlData.indirect_expenses?.items ? pnlData.indirect_expenses.items.map(item => `
+                ${indirectExpenseItems.map(item => `
                     <tr>
-                        <td style="padding-left: 20px;">${item.name}</td>
-                        <td style="text-align: right;">${(item.amount || 0).toFixed(2)}</td>
+                        <td style="padding-left: 20px;">${item.name}${!item.isGroup && item.parentGroup ? ` (${item.parentGroup})` : ''}</td>
+                        <td style="text-align: right;">${formatNum(item.amount)}</td>
                         <td></td>
                     </tr>
-                `).join('') : ''}
+                `).join('')}
                 <tr style="font-weight: bold;">
                     <td>Total Operating Overhead</td>
                     <td></td>
-                    <td style="text-align: right;">${(pnlData.indirect_expenses?.total || 0).toFixed(2)}</td>
+                    <td style="text-align: right;">${formatNum(pnlData.indirect_expenses?.total)}</td>
                 </tr>
 
                 <tr style="font-weight: bold; background-color: #d1fae5;">
                     <td>NET OPERATING PROFIT BEFORE TAX</td>
                     <td></td>
-                    <td style="text-align: right;">${(pnlData.net_profit || 0).toFixed(2)}</td>
+                    <td style="text-align: right;">${formatNum(pnlData.net_profit)}</td>
                 </tr>
             </tbody>
         </table>
@@ -188,12 +253,38 @@
         </div>
 
         <div class="header-actions">
+            <PeriodPicker onChange={loadData} />
             <ExportToolbar
                 onExportCSV={exportCSV}
                 onExportExcel={exportExcel}
                 disabled={loading || !pnlData}
             />
         </div>
+    </div>
+
+    <!-- Controls Bar -->
+    <div class="controls-bar">
+        <div class="view-mode-toggle">
+            <button
+                type="button"
+                class="toggle-btn {viewMode === 'group' ? 'active' : ''}"
+                onclick={() => viewMode = 'group'}
+            >
+                Group View
+            </button>
+            <button
+                type="button"
+                class="toggle-btn {viewMode === 'ledger' ? 'active' : ''}"
+                onclick={() => viewMode = 'ledger'}
+            >
+                Individual Ledger View
+            </button>
+        </div>
+
+        <label class="zero-toggle">
+            <input type="checkbox" bind:checked={hideZeroBalances} />
+            <span>Hide Zero Balances</span>
+        </label>
     </div>
 
     {#if errorMessage}
@@ -207,10 +298,6 @@
         </div>
     {:else}
         <div class="panel">
-            <div class="panel-header">
-                <span class="panel-title">Statement Breakdown ({appState.selectedPeriod})</span>
-            </div>
-
             <Table>
                 {#snippet head()}
                     <tr>
@@ -223,78 +310,105 @@
                     <!-- Revenue -->
                     <tr class="header-row">
                         <td class="font-semibold">INCOME / REVENUE FROM OPERATIONS</td>
-                        <td></td>
-                        <td></td>
+                        <td class="num-col text-muted">-</td>
+                        <td class="num-col text-muted">-</td>
                     </tr>
-                    {#if pnlData?.sales_revenue?.items}
-                        {#each pnlData.sales_revenue.items as item}
-                            <tr>
-                                <td style="padding-left: 2rem;">{item.name}</td>
-                                <td class="num-col">₹ {item.amount?.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                                <td></td>
-                            </tr>
-                        {/each}
-                    {/if}
+                    {#each salesRevenueItems as item (item.name)}
+                        <tr>
+                            <td style="padding-left: 2rem;">
+                                <span class={item.isGroup ? 'font-semibold' : ''}>{item.name}</span>
+                                {#if !item.isGroup && item.parentGroup}
+                                    <span class="type-pill" style="margin-left: 0.5rem;">{item.parentGroup}</span>
+                                {/if}
+                            </td>
+                            <td class="num-col">{formatNum(item.amount)}</td>
+                            <td class="num-col text-muted">-</td>
+                        </tr>
+                    {:else}
+                        <tr>
+                            <td style="padding-left: 2rem; color: var(--text-muted); font-style: italic;">No revenue records found</td>
+                            <td class="num-col text-muted">0.00</td>
+                            <td class="num-col text-muted">-</td>
+                        </tr>
+                    {/each}
                     <tr class="subtotal-row">
                         <td class="font-semibold">Gross Operating Revenue</td>
-                        <td></td>
-                        <td class="num-col font-semibold">₹ {(pnlData?.sales_revenue?.total || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                        <td class="num-col text-muted">-</td>
+                        <td class="num-col font-semibold">{formatNum(pnlData?.sales_revenue?.total)}</td>
                     </tr>
 
                     <!-- COGS -->
                     <tr class="header-row">
                         <td class="font-semibold">COST OF GOODS SOLD & DIRECT EXPENSES</td>
-                        <td></td>
-                        <td></td>
+                        <td class="num-col text-muted">-</td>
+                        <td class="num-col text-muted">-</td>
                     </tr>
-                    {#if pnlData?.cost_of_goods_sold?.items}
-                        {#each pnlData.cost_of_goods_sold.items as item}
-                            <tr>
-                                <td style="padding-left: 2rem;">{item.name}</td>
-                                <td class="num-col">₹ {item.amount?.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                                <td></td>
-                            </tr>
-                        {/each}
-                    {/if}
+                    {#each cogsItems as item (item.name)}
+                        <tr>
+                            <td style="padding-left: 2rem;">
+                                <span class={item.isGroup ? 'font-semibold' : ''}>{item.name}</span>
+                                {#if !item.isGroup && item.parentGroup}
+                                    <span class="type-pill" style="margin-left: 0.5rem;">{item.parentGroup}</span>
+                                {/if}
+                            </td>
+                            <td class="num-col">{formatNum(item.amount)}</td>
+                            <td class="num-col text-muted">-</td>
+                        </tr>
+                    {:else}
+                        <tr>
+                            <td style="padding-left: 2rem; color: var(--text-muted); font-style: italic;">No direct cost records found</td>
+                            <td class="num-col text-muted">0.00</td>
+                            <td class="num-col text-muted">-</td>
+                        </tr>
+                    {/each}
                     <tr class="subtotal-row">
                         <td class="font-semibold">Total Direct Costs</td>
-                        <td></td>
-                        <td class="num-col font-semibold">₹ {(pnlData?.cost_of_goods_sold?.total || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                        <td class="num-col text-muted">-</td>
+                        <td class="num-col font-semibold">{formatNum(pnlData?.cost_of_goods_sold?.total)}</td>
                     </tr>
 
                     <!-- Gross Profit -->
                     <tr class="highlight-row">
                         <td class="font-semibold">GROSS PROFIT MARGIN</td>
-                        <td></td>
-                        <td class="num-col font-semibold" style="color: var(--primary);">₹ {(pnlData?.gross_profit || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                        <td class="num-col text-muted">-</td>
+                        <td class="num-col font-semibold" style="color: var(--primary);">{formatNum(pnlData?.gross_profit)}</td>
                     </tr>
 
                     <!-- Indirect Expenses -->
                     <tr class="header-row">
                         <td class="font-semibold">INDIRECT OPERATING EXPENSES</td>
-                        <td></td>
-                        <td></td>
+                        <td class="num-col text-muted">-</td>
+                        <td class="num-col text-muted">-</td>
                     </tr>
-                    {#if pnlData?.indirect_expenses?.items}
-                        {#each pnlData.indirect_expenses.items as item}
-                            <tr>
-                                <td style="padding-left: 2rem;">{item.name}</td>
-                                <td class="num-col">₹ {item.amount?.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                                <td></td>
-                            </tr>
-                        {/each}
-                    {/if}
+                    {#each indirectExpenseItems as item (item.name)}
+                        <tr>
+                            <td style="padding-left: 2rem;">
+                                <span class={item.isGroup ? 'font-semibold' : ''}>{item.name}</span>
+                                {#if !item.isGroup && item.parentGroup}
+                                    <span class="type-pill" style="margin-left: 0.5rem;">{item.parentGroup}</span>
+                                {/if}
+                            </td>
+                            <td class="num-col">{formatNum(item.amount)}</td>
+                            <td class="num-col text-muted">-</td>
+                        </tr>
+                    {:else}
+                        <tr>
+                            <td style="padding-left: 2rem; color: var(--text-muted); font-style: italic;">No indirect expense records found</td>
+                            <td class="num-col text-muted">0.00</td>
+                            <td class="num-col text-muted">-</td>
+                        </tr>
+                    {/each}
                     <tr class="subtotal-row">
                         <td class="font-semibold">Total Operating Overhead</td>
-                        <td></td>
-                        <td class="num-col font-semibold">₹ {(pnlData?.indirect_expenses?.total || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                        <td class="num-col text-muted">-</td>
+                        <td class="num-col font-semibold">{formatNum(pnlData?.indirect_expenses?.total)}</td>
                     </tr>
 
                     <!-- Net Profit -->
                     <tr class="highlight-row">
                         <td class="font-semibold">NET OPERATING PROFIT BEFORE TAX</td>
-                        <td></td>
-                        <td class="num-col font-semibold" style="color: var(--success);">₹ {(pnlData?.net_profit || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                        <td class="num-col text-muted">-</td>
+                        <td class="num-col font-semibold" style="color: var(--success);">{formatNum(pnlData?.net_profit)}</td>
                     </tr>
                 {/snippet}
             </Table>
@@ -303,10 +417,55 @@
 </div>
 
 <style>
-    .flex-between { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1.5rem; flex-wrap: wrap; gap: 1rem; }
-    .header-actions { display: flex; align-items: center; gap: 1rem; }
+    .flex-between { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem; flex-wrap: wrap; gap: 1rem; }
+    .header-actions { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
     .page-title { font-size: 1.5rem; font-weight: 700; }
     .page-subtitle { color: var(--text-muted); }
+    .type-pill { font-size: 0.6875rem; color: var(--text-muted); background: var(--bg-surface-hover); padding: 0.125rem 0.375rem; border-radius: 0.25rem; }
+    .controls-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
+        padding: 0.5rem 1rem;
+        border-radius: var(--radius-md);
+        margin-bottom: 1.5rem;
+        flex-wrap: wrap;
+        gap: 1rem;
+    }
+    .view-mode-toggle {
+        display: flex;
+        background: var(--bg-surface-hover);
+        border-radius: var(--radius-md);
+        padding: 0.125rem;
+    }
+    .toggle-btn {
+        padding: 0.35rem 0.75rem;
+        font-size: 0.8125rem;
+        font-weight: 500;
+        border: none;
+        background: transparent;
+        color: var(--text-sub);
+        cursor: pointer;
+        border-radius: var(--radius-sm);
+        transition: all 150ms;
+    }
+    .toggle-btn.active {
+        background: var(--bg-surface);
+        color: var(--primary);
+        font-weight: 600;
+        box-shadow: var(--shadow-sm);
+    }
+    .zero-toggle {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        font-size: 0.8125rem;
+        color: var(--text-sub);
+        cursor: pointer;
+        user-select: none;
+    }
     :global(.header-row td) { background-color: var(--bg-surface-subtle); letter-spacing: 0.04em; }
     :global(.subtotal-row td) { border-top: 1px dashed var(--border-color); }
     :global(.highlight-row td) { background-color: rgba(79, 70, 229, 0.04); font-size: 0.9375rem; border-top: 2px solid var(--border-strong); }

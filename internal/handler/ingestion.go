@@ -625,9 +625,9 @@ func updateCompanyLastSyncedAt(ctx context.Context, pool *pgxpool.Pool, companyI
 	}
 	if _, err := pool.Exec(ctx, `
 		UPDATE tally.companies
-		SET last_synced_at = now()
+		SET last_seen_in_tally = now()
 		WHERE company_id = $1
 	`, companyID); err != nil {
-		log.Printf("[Warn]: failed to update last_synced_at for company %s: %v", companyID, err)
+		log.Printf("[Warn]: failed to update last_seen_in_tally for company %s: %v", companyID, err)
 	}
 }

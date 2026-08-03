@@ -16,6 +16,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+func formatAmountDec(d *apd.Decimal) string {
+	if d == nil {
+		return "0.00"
+	}
+	var q apd.Decimal
+	cond := apd.BaseContext.WithPrecision(34)
+	_, _ = cond.Quantize(&q, d, -2)
+	return q.Text('f')
+}
+
 type trialBalanceNodeDTO struct {
 	ID             string                `json:"id"`
 	Name           string                `json:"name"`
@@ -25,6 +35,8 @@ type trialBalanceNodeDTO struct {
 	OpeningType    string                `json:"opening_type"`
 	DebitTotal     string                `json:"debit_total"`
 	CreditTotal    string                `json:"credit_total"`
+	ClosingDebit   string                `json:"closing_debit"`
+	ClosingCredit  string                `json:"closing_credit"`
 	ClosingBalance string                `json:"closing_balance"`
 	ClosingType    string                `json:"closing_type"`
 	Children       []trialBalanceNodeDTO `json:"children,omitempty"`
@@ -147,6 +159,14 @@ func TrialBalance(pool *pgxpool.Pool) http.HandlerFunc {
 				closeValDec.Abs(&closeDec)
 			}
 
+			closeDebitStr := "0.00"
+			closeCreditStr := "0.00"
+			if closeDec.Sign() >= 0 {
+				closeDebitStr = formatAmountDec(&closeValDec)
+			} else {
+				closeCreditStr = formatAmountDec(&closeValDec)
+			}
+
 			_, _ = apdCtx.Add(&totalDebitDec, &totalDebitDec, &debitDec)
 			_, _ = apdCtx.Add(&totalCreditDec, &totalCreditDec, &creditDec)
 
@@ -155,11 +175,13 @@ func TrialBalance(pool *pgxpool.Pool) http.HandlerFunc {
 				Name:           item.LedgerName,
 				Parent:         item.ParentGroup,
 				IsLedger:       true,
-				OpeningBalance: openValDec.Text('f'),
+				OpeningBalance: formatAmountDec(&openValDec),
 				OpeningType:    openType,
-				DebitTotal:     debitDec.Text('f'),
-				CreditTotal:    creditDec.Text('f'),
-				ClosingBalance: closeValDec.Text('f'),
+				DebitTotal:     formatAmountDec(&debitDec),
+				CreditTotal:    formatAmountDec(&creditDec),
+				ClosingDebit:   closeDebitStr,
+				ClosingCredit:  closeCreditStr,
+				ClosingBalance: formatAmountDec(&closeValDec),
 				ClosingType:    closeType,
 			}
 
@@ -199,15 +221,25 @@ func TrialBalance(pool *pgxpool.Pool) http.HandlerFunc {
 				gCloseVal.Abs(&g.closeDec)
 			}
 
+			gCloseDebitStr := "0.00"
+			gCloseCreditStr := "0.00"
+			if g.closeDec.Sign() >= 0 {
+				gCloseDebitStr = formatAmountDec(&gCloseVal)
+			} else {
+				gCloseCreditStr = formatAmountDec(&gCloseVal)
+			}
+
 			gNode := trialBalanceNodeDTO{
 				ID:             pgName,
 				Name:           pgName,
 				IsLedger:       false,
-				OpeningBalance: gOpenVal.Text('f'),
+				OpeningBalance: formatAmountDec(&gOpenVal),
 				OpeningType:    gOpenType,
-				DebitTotal:     g.debitDec.Text('f'),
-				CreditTotal:    g.creditDec.Text('f'),
-				ClosingBalance: gCloseVal.Text('f'),
+				DebitTotal:     formatAmountDec(&g.debitDec),
+				CreditTotal:    formatAmountDec(&g.creditDec),
+				ClosingDebit:   gCloseDebitStr,
+				ClosingCredit:  gCloseCreditStr,
+				ClosingBalance: formatAmountDec(&gCloseVal),
 				ClosingType:    gCloseType,
 				Children:       g.children,
 			}
@@ -220,8 +252,8 @@ func TrialBalance(pool *pgxpool.Pool) http.HandlerFunc {
 
 		resp := trialBalanceResponseDTO{
 			Nodes:       nodes,
-			TotalDebit:  totalDebitDec.Text('f'),
-			TotalCredit: totalCreditDec.Text('f'),
+			TotalDebit:  formatAmountDec(&totalDebitDec),
+			TotalCredit: formatAmountDec(&totalCreditDec),
 		}
 
 		w.Header().Set("Content-Type", "application/json")
@@ -230,8 +262,9 @@ func TrialBalance(pool *pgxpool.Pool) http.HandlerFunc {
 }
 
 type pnlSectionItemDTO struct {
-	Name   string `json:"name"`
-	Amount string `json:"amount"`
+	Name        string `json:"name"`
+	ParentGroup string `json:"parent_group,omitempty"`
+	Amount      string `json:"amount"`
 }
 
 type pnlSectionDTO struct {
@@ -330,30 +363,30 @@ func PnL(pool *pgxpool.Pool) http.HandlerFunc {
 
 			switch {
 			case pg == "Sales Accounts" || pg == "Direct Incomes" || pg == "Indirect Incomes" || strings.Contains(strings.ToLower(pg), "sales") || strings.Contains(strings.ToLower(pg), "income"):
-				salesItems = append(salesItems, pnlSectionItemDTO{Name: item.LedgerName, Amount: amtDec.Text('f')})
+				salesItems = append(salesItems, pnlSectionItemDTO{Name: item.LedgerName, ParentGroup: item.ParentGroup, Amount: formatAmountDec(&amtDec)})
 				_, _ = apdCtx.Add(&salesTotalDec, &salesTotalDec, &amtDec)
 			case pg == "Purchase Accounts" || pg == "Direct Expenses" || strings.Contains(strings.ToLower(pg), "purchase") || strings.Contains(strings.ToLower(pg), "direct expense"):
-				cogsItems = append(cogsItems, pnlSectionItemDTO{Name: item.LedgerName, Amount: amtDec.Text('f')})
+				cogsItems = append(cogsItems, pnlSectionItemDTO{Name: item.LedgerName, ParentGroup: item.ParentGroup, Amount: formatAmountDec(&amtDec)})
 				_, _ = apdCtx.Add(&cogsTotalDec, &cogsTotalDec, &amtDec)
 			case pg == "Indirect Expenses" || strings.Contains(strings.ToLower(pg), "indirect expense"):
-				indirectItems = append(indirectItems, pnlSectionItemDTO{Name: item.LedgerName, Amount: amtDec.Text('f')})
+				indirectItems = append(indirectItems, pnlSectionItemDTO{Name: item.LedgerName, ParentGroup: item.ParentGroup, Amount: formatAmountDec(&amtDec)})
 				_, _ = apdCtx.Add(&indirectTotalDec, &indirectTotalDec, &amtDec)
 			default:
 				if amtDec.Sign() >= 0 {
-					salesItems = append(salesItems, pnlSectionItemDTO{Name: item.LedgerName, Amount: amtDec.Text('f')})
+					salesItems = append(salesItems, pnlSectionItemDTO{Name: item.LedgerName, ParentGroup: item.ParentGroup, Amount: formatAmountDec(&amtDec)})
 					_, _ = apdCtx.Add(&salesTotalDec, &salesTotalDec, &amtDec)
 				} else {
 					absAmt := apd.New(0, 0)
 					absAmt.Abs(&amtDec)
-					indirectItems = append(indirectItems, pnlSectionItemDTO{Name: item.LedgerName, Amount: absAmt.Text('f')})
+					indirectItems = append(indirectItems, pnlSectionItemDTO{Name: item.LedgerName, ParentGroup: item.ParentGroup, Amount: formatAmountDec(absAmt)})
 					_, _ = apdCtx.Add(&indirectTotalDec, &indirectTotalDec, absAmt)
 				}
 			}
 		}
 
-		salesRev := pnlSectionDTO{SectionName: "Sales & Revenue", Total: salesTotalDec.Text('f'), Items: salesItems}
-		cogs := pnlSectionDTO{SectionName: "Cost of Goods Sold & Direct Expenses", Total: cogsTotalDec.Text('f'), Items: cogsItems}
-		indirectExp := pnlSectionDTO{SectionName: "Indirect Expenses", Total: indirectTotalDec.Text('f'), Items: indirectItems}
+		salesRev := pnlSectionDTO{SectionName: "Sales & Revenue", Total: formatAmountDec(&salesTotalDec), Items: salesItems}
+		cogs := pnlSectionDTO{SectionName: "Cost of Goods Sold & Direct Expenses", Total: formatAmountDec(&cogsTotalDec), Items: cogsItems}
+		indirectExp := pnlSectionDTO{SectionName: "Indirect Expenses", Total: formatAmountDec(&indirectTotalDec), Items: indirectItems}
 
 		var grossProfitDec, netProfitDec apd.Decimal
 		_, _ = apdCtx.Sub(&grossProfitDec, &salesTotalDec, &cogsTotalDec)
@@ -362,9 +395,9 @@ func PnL(pool *pgxpool.Pool) http.HandlerFunc {
 		resp := pnlReportResponseDTO{
 			SalesRevenue:     salesRev,
 			CostOfGoodsSold:  cogs,
-			GrossProfit:      grossProfitDec.Text('f'),
+			GrossProfit:      formatAmountDec(&grossProfitDec),
 			IndirectExpenses: indirectExp,
-			NetProfit:        netProfitDec.Text('f'),
+			NetProfit:        formatAmountDec(&netProfitDec),
 		}
 
 		w.Header().Set("Content-Type", "application/json")
@@ -464,17 +497,27 @@ func BalanceSheet(pool *pgxpool.Pool) http.HandlerFunc {
 				amtDec = *d
 			}
 			pg := strings.TrimSpace(item.PrimaryGroup)
+			parent := strings.TrimSpace(item.ParentGroup)
 			pgLower := strings.ToLower(pg)
+			parentLower := strings.ToLower(parent)
 
-			isAsset := pg == "Current Assets" || pg == "Fixed Assets" || pg == "Investments" || pg == "Bank Accounts" || pg == "Cash-in-hand" || pg == "Stock-in-hand" || pg == "Loans & Advances (Asset)" || pg == "Sundry Debtors" || strings.Contains(pgLower, "asset") || strings.Contains(pgLower, "bank") || strings.Contains(pgLower, "cash") || strings.Contains(pgLower, "investment")
+			isAsset := pg == "Current Assets" || pg == "Fixed Assets" || pg == "Investments" || pg == "Bank Accounts" || pg == "Cash-in-hand" || pg == "Stock-in-hand" || pg == "Loans & Advances (Asset)" || pg == "Sundry Debtors" || pg == "Deposits (Asset)" || pg == "Misc. Expenses (ASSET)" || pg == "Branch / Divisions" ||
+				strings.Contains(pgLower, "asset") || strings.Contains(pgLower, "bank") || strings.Contains(pgLower, "cash") || strings.Contains(pgLower, "investment") || strings.Contains(pgLower, "debtor") || strings.Contains(pgLower, "deposit") || strings.Contains(pgLower, "stock") ||
+				strings.Contains(parentLower, "asset") || strings.Contains(parentLower, "bank") || strings.Contains(parentLower, "cash") || strings.Contains(parentLower, "investment") || strings.Contains(parentLower, "debtor") || strings.Contains(parentLower, "deposit") || strings.Contains(parentLower, "stock")
+
+			isExplicitLiability := pg == "Capital Account" || pg == "Current Liabilities" || pg == "Loans (Liability)" || pg == "Sundry Creditors" || pg == "Duties & Taxes" || pg == "Provisions" || pg == "Secured Loans" || pg == "Unsecured Loans" || pg == "Bank OD A/c" || pg == "Bank OCC A/c" || strings.Contains(pgLower, "creditor") || strings.Contains(pgLower, "liability")
+
+			if !isAsset && !isExplicitLiability && amtDec.Sign() > 0 {
+				isAsset = true
+			}
 
 			absAmt := apd.New(0, 0)
 			absAmt.Abs(&amtDec)
 			if isAsset {
-				assets = append(assets, bsItemDTO{Name: item.LedgerName, Amount: absAmt.Text('f')})
+				assets = append(assets, bsItemDTO{Name: item.LedgerName, Amount: formatAmountDec(absAmt)})
 				_, _ = apdCtx.Add(&totalAssetsDec, &totalAssetsDec, absAmt)
 			} else {
-				liabilities = append(liabilities, bsItemDTO{Name: item.LedgerName, Amount: absAmt.Text('f')})
+				liabilities = append(liabilities, bsItemDTO{Name: item.LedgerName, Amount: formatAmountDec(absAmt)})
 				_, _ = apdCtx.Add(&totalLiabilitiesDec, &totalLiabilitiesDec, absAmt)
 			}
 		}
@@ -486,12 +529,12 @@ func BalanceSheet(pool *pgxpool.Pool) http.HandlerFunc {
 
 		resp := balanceSheetResponseDTO{
 			Assets:           assets,
-			TotalAssets:      totalAssetsDec.Text('f'),
+			TotalAssets:      formatAmountDec(&totalAssetsDec),
 			Liabilities:      liabilities,
-			TotalLiabilities: totalLiabilitiesDec.Text('f'),
-			WorkingCapital:   workingCapitalDec.Text('f'),
+			TotalLiabilities: formatAmountDec(&totalLiabilitiesDec),
+			WorkingCapital:   formatAmountDec(&workingCapitalDec),
 			IsBalanced:       isBalanced,
-			ImbalanceAmount:  diffDec.Text('f'),
+			ImbalanceAmount:  formatAmountDec(&diffDec),
 		}
 
 		w.Header().Set("Content-Type", "application/json")
@@ -598,7 +641,7 @@ func DashboardOverview(pool *pgxpool.Pool) http.HandlerFunc {
 				if err != nil || cond.Any() {
 					return fmt.Errorf("invalid voucher amount decimal string %q (cond: %v): %w", amtStr, cond, err)
 				}
-				rv.Amount = amtDec.Text('f')
+				rv.Amount = formatAmountDec(&amtDec)
 				recentVouchers = append(recentVouchers, rv)
 			}
 			return vRows.Err()
@@ -626,9 +669,9 @@ func DashboardOverview(pool *pgxpool.Pool) http.HandlerFunc {
 
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
-			"sales_revenue":    salesDec.Text('f'),
+			"sales_revenue":    formatAmountDec(&salesDec),
 			"gross_margin":     grossMarginVal,
-			"net_profit":       netDec.Text('f'),
+			"net_profit":       formatAmountDec(&netDec),
 			"anomalies_count":  anomaliesCount,
 			"recent_vouchers":  recentVouchers,
 		})
@@ -711,8 +754,8 @@ func GetLedgers(pool *pgxpool.Pool) http.HandlerFunc {
 				if errCl != nil || condCl.Any() {
 					return fmt.Errorf("invalid ledger closing balance decimal string %q (cond: %v): %w", clStr, condCl, errCl)
 				}
-				item.OpeningBalance = opDec.Text('f')
-				item.ClosingBalance = clDec.Text('f')
+				item.OpeningBalance = formatAmountDec(&opDec)
+				item.ClosingBalance = formatAmountDec(&clDec)
 				items = append(items, item)
 			}
 			return rows.Err()
@@ -789,7 +832,7 @@ func GetVouchers(pool *pgxpool.Pool) http.HandlerFunc {
 				if err != nil || cond.Any() {
 					return fmt.Errorf("invalid voucher amount decimal string %q (cond: %v): %w", amtStr, cond, err)
 				}
-				item.Amount = amtDec.Text('f')
+				item.Amount = formatAmountDec(&amtDec)
 				items = append(items, item)
 			}
 			return rows.Err()

@@ -193,7 +193,7 @@ func handleCreateConnectorKey(args []string) {
 			}
 		}
 
-		err := pool.QueryRow(ctx, `SELECT company_id FROM tally.companies WHERE owner_user_id = $1 AND is_deleted = FALSE ORDER BY registered_at DESC LIMIT 1`, ownerID).Scan(&targetCompanyID)
+		err := pool.QueryRow(ctx, `SELECT company_id FROM tally.companies WHERE owner_user_id = $1 AND is_active = TRUE ORDER BY registered_at DESC LIMIT 1`, ownerID).Scan(&targetCompanyID)
 		if err == nil {
 			companyFound = true
 		}

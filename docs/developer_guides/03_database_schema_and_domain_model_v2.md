@@ -39,6 +39,10 @@ migrations/
 ├── 0005_multi_tenant_foundations.down.sql
 ├── 0006_credential_user_id.up.sql           # Link user_id in connector credentials
 ├── 0006_credential_user_id.down.sql
+├── 0007_security_and_scoping.up.sql          # Demo mode visibility and admin role columns
+├── 0007_security_and_scoping.down.sql
+├── 0008_fix_godown_tombstone_constraint.up.sql # Fix unique constraint for godown tombstones
+├── 0008_fix_godown_tombstone_constraint.down.sql
 └── embed.go                                 # //go:embed iofs wrapper
 ```
 
@@ -82,6 +86,7 @@ System user accounts for Web application login and owner scoping.
 * `email` (`TEXT UNIQUE NOT NULL`): Account login email address.
 * `password_hash` (`TEXT NOT NULL`): Bcrypt password hash.
 * `full_name` (`TEXT NOT NULL`): User's full display name.
+* `is_admin` (`BOOLEAN NOT NULL DEFAULT FALSE`): Platform administrator privilege flag.
 * `created_at` (`TIMESTAMPTZ NOT NULL DEFAULT now()`): Account creation timestamp.
 
 #### `tally.companies`
@@ -91,6 +96,7 @@ Root tenant records for synchronized business entities.
 * `tally_guid` (`TEXT UNIQUE NOT NULL`): Immutable Tally Prime company GUID.
 * `owner_user_id` (`UUID NOT NULL REFERENCES tally.users(id)`): User owning this business.
 * `currently_open` (`BOOLEAN NOT NULL DEFAULT FALSE`): Flag indicating if company is currently active in local Tally Prime desktop instance.
+* `is_demo_visible` (`BOOLEAN NOT NULL DEFAULT FALSE`): Unauthenticated demo mode visibility flag.
 * `tally_company_number` (`TEXT`), `gstin` (`TEXT`), `pan` (`TEXT`), `state` (`TEXT`), `books_begin_from` (`DATE`), `is_active` (`BOOLEAN NOT NULL DEFAULT TRUE`), `last_seen_in_tally` (`TIMESTAMPTZ`), `gstin_backfilled` (`BOOLEAN NOT NULL DEFAULT FALSE`), `registered_at` (`TIMESTAMPTZ NOT NULL DEFAULT now()`), `last_synced_at` (`TIMESTAMPTZ`).
 
 #### `tally.company_access`

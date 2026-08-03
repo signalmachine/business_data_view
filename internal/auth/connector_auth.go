@@ -122,7 +122,7 @@ func resolveCompanyID(ctx context.Context, pool *pgxpool.Pool, r *http.Request, 
 			var count int
 			_ = pool.QueryRow(ctx, `
 				SELECT COUNT(*) FROM tally.companies 
-				WHERE company_id = $1 AND owner_user_id = $2 AND is_deleted = FALSE
+				WHERE company_id = $1 AND owner_user_id = $2 AND is_active = TRUE
 			`, parsed, userID).Scan(&count)
 			if count > 0 {
 				return parsed
@@ -134,7 +134,7 @@ func resolveCompanyID(ctx context.Context, pool *pgxpool.Pool, r *http.Request, 
 		var targetID uuid.UUID
 		err := pool.QueryRow(ctx, `
 			SELECT company_id FROM tally.companies 
-			WHERE tally_guid = $1 AND owner_user_id = $2 AND is_deleted = FALSE
+			WHERE tally_guid = $1 AND owner_user_id = $2 AND is_active = TRUE
 		`, companyGUIDHeader, userID).Scan(&targetID)
 		if err == nil && targetID != uuid.Nil {
 			return targetID

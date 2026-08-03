@@ -221,16 +221,16 @@ When `ALLOW_DEMO_MODE=true` is set on the Cloud Core server:
       "name": "HDFC Bank Checking",
       "parent": "Bank Accounts",
       "is_ledger": true,
-      "opening_balance": 50000.00,
+      "opening_balance": "50000.00",
       "opening_type": "Dr",
-      "debit_total": 150000.00,
-      "credit_total": 45000.00,
-      "closing_balance": 155000.00,
+      "debit_total": "150000.00",
+      "credit_total": "45000.00",
+      "closing_balance": "155000.00",
       "closing_type": "Dr"
     }
   ],
-  "total_debit": 150000.00,
-  "total_credit": 150000.00
+  "total_debit": "150000.00",
+  "total_credit": "150000.00"
 }
 ```
 
@@ -243,26 +243,26 @@ When `ALLOW_DEMO_MODE=true` is set on the Cloud Core server:
 {
   "sales_revenue": {
     "section_name": "Sales & Revenue",
-    "total": 200000.00,
+    "total": "200000.00",
     "items": [
       {
         "name": "Sales Revenue - Domestic",
-        "amount": 200000.00
+        "amount": "200000.00"
       }
     ]
   },
   "cost_of_goods_sold": {
     "section_name": "Cost of Goods Sold & Direct Expenses",
-    "total": 50000.00,
+    "total": "50000.00",
     "items": []
   },
-  "gross_profit": 150000.00,
+  "gross_profit": "150000.00",
   "indirect_expenses": {
     "section_name": "Indirect Expenses",
-    "total": 20000.00,
+    "total": "20000.00",
     "items": []
   },
-  "net_profit": 130000.00
+  "net_profit": "130000.00"
 }
 ```
 
@@ -276,13 +276,15 @@ When `ALLOW_DEMO_MODE=true` is set on the Cloud Core server:
   "assets": [
     {
       "name": "HDFC Bank Checking",
-      "amount": 155000.00
+      "amount": "155000.00"
     }
   ],
-  "total_assets": 155000.00,
+  "total_assets": "155000.00",
   "liabilities": [],
-  "total_liabilities": 0.00,
-  "working_capital": 155000.00
+  "total_liabilities": "0.00",
+  "working_capital": "155000.00",
+  "is_balanced": true,
+  "imbalance_amount": "0.00"
 }
 ```
 
@@ -391,9 +393,9 @@ When `ALLOW_DEMO_MODE=true` is set on the Cloud Core server:
 - **Response (200 OK):**
 ```json
 {
-  "sales_revenue": 1250000.00,
+  "sales_revenue": "1250000.00",
   "gross_margin": 32.5,
-  "net_profit": 406250.00,
+  "net_profit": "406250.00",
   "anomalies_count": 2,
   "recent_vouchers": [
     {
@@ -401,7 +403,7 @@ When `ALLOW_DEMO_MODE=true` is set on the Cloud Core server:
       "voucher_type": "Sales",
       "voucher_number": "INV/2026/001",
       "party_ledger_name": "Global Traders Ltd",
-      "amount": 118000.00
+      "amount": "118000.00"
     }
   ]
 }
@@ -420,8 +422,8 @@ When `ALLOW_DEMO_MODE=true` is set on the Cloud Core server:
       "name": "HDFC Bank Account",
       "parent": "Bank Accounts",
       "pan": "AAACA1234A",
-      "opening_balance": 50000.00,
-      "closing_balance": 175000.00
+      "opening_balance": "50000.00",
+      "closing_balance": "175000.00"
     }
   ]
 }
@@ -441,7 +443,7 @@ When `ALLOW_DEMO_MODE=true` is set on the Cloud Core server:
       "voucher_type": "Sales",
       "voucher_number": "INV/2026/001",
       "party_ledger_name": "Global Traders Ltd",
-      "amount": 118000.00,
+      "amount": "118000.00",
       "narration": "Sales of electronics goods"
     }
   ]

@@ -50,7 +50,7 @@ func AdminSyncRuns(pool *pgxpool.Pool) http.HandlerFunc {
 
 		var compIDs []uuid.UUID
 		if userID != uuid.Nil {
-			cRows, err := pool.Query(r.Context(), `SELECT company_id FROM tally.companies WHERE owner_user_id = $1 AND is_deleted = FALSE`, userID)
+			cRows, err := pool.Query(r.Context(), `SELECT company_id FROM tally.companies WHERE owner_user_id = $1 AND is_active = TRUE`, userID)
 			if err == nil {
 				defer cRows.Close()
 				for cRows.Next() {
@@ -61,7 +61,7 @@ func AdminSyncRuns(pool *pgxpool.Pool) http.HandlerFunc {
 				}
 			}
 		} else {
-			cRows, err := pool.Query(r.Context(), `SELECT company_id FROM tally.companies WHERE is_deleted = FALSE`)
+			cRows, err := pool.Query(r.Context(), `SELECT company_id FROM tally.companies WHERE is_active = TRUE`)
 			if err == nil {
 				defer cRows.Close()
 				for cRows.Next() {
@@ -140,7 +140,7 @@ func AdminHealthExtended(pool *pgxpool.Pool) http.HandlerFunc {
 		stat := pool.Stat()
 
 		var maxAlterID int64
-		cRows, err := pool.Query(r.Context(), `SELECT company_id FROM tally.companies WHERE is_deleted = FALSE`)
+		cRows, err := pool.Query(r.Context(), `SELECT company_id FROM tally.companies WHERE is_active = TRUE`)
 		if err == nil {
 			defer cRows.Close()
 			for cRows.Next() {
@@ -221,7 +221,7 @@ func PostAdminCredentials(pool *pgxpool.Pool) http.HandlerFunc {
 				return
 			}
 		} else {
-			_ = pool.QueryRow(r.Context(), `SELECT company_id FROM tally.companies WHERE owner_user_id = $1 AND is_deleted = FALSE ORDER BY created_at DESC LIMIT 1`, userID).Scan(&targetCompanyID)
+			_ = pool.QueryRow(r.Context(), `SELECT company_id FROM tally.companies WHERE owner_user_id = $1 AND is_active = TRUE ORDER BY registered_at DESC LIMIT 1`, userID).Scan(&targetCompanyID)
 		}
 
 		randomBytes := make([]byte, 32)

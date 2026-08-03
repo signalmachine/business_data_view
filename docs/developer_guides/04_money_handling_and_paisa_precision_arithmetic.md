@@ -26,8 +26,8 @@ The fundamental double-entry invariant requires that the net sum of debits minus
 $$\sum_{i=1}^{N} \text{signed}(e_i) = 0 \quad \text{where} \quad \text{signed}(e_i) = \begin{cases} +A_i & \text{if } D_i = \text{debit} \\ -A_i & \text{if } D_i = \text{credit} \end{cases}$$
 
 This equation is verified at two independent layers:
-1. **In-Memory Go Validation (`internal/store/balance.go`):** Validated before SQL execution.
-2. **PostgreSQL Constraint Trigger (`trg_voucher_balance_check`):** Enforced at transaction commit time in PostgreSQL.
+1. **In-Memory Go Validation (`internal/store/balance.go`):** `ValidateDoubleEntry` checks line amounts using `apd.BaseContext.WithPrecision(34)` and evaluates `cond.Any()` condition flags for parse and arithmetic operations.
+2. **PostgreSQL Statement Triggers (`trg_voucher_balance_check_insert/update/delete`):** Enforced per-statement in PostgreSQL via transition tables (`new_table`/`old_table`). Ingestion logic batch-inserts lines in single multi-row statements to maintain this invariant.
 
 ---
 

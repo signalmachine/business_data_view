@@ -338,16 +338,18 @@ button, input, select, textarea {
 
 /* Print Styles for Financial Statement Documents */
 @media print {
-    .no-print, header, nav, .sidebar, .top-header, .demo-mode-banner {
+    .no-print, header, nav, .sidebar, .app-header, .top-header, .header-controls, .controls-bar, .demo-banner {
         display: none !important;
     }
     body {
         background-color: #ffffff !important;
         color: #000000 !important;
     }
-    .main-content, .page-container {
+    .main-content, .page-container, .content, .app-body {
         padding: 0 !important;
         margin: 0 !important;
+        width: 100% !important;
+        overflow: visible !important;
     }
     .panel {
         box-shadow: none !important;

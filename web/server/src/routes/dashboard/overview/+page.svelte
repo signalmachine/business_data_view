@@ -104,7 +104,7 @@
                     <span class="metric-label">Sales Revenue (YTD)</span>
                     <span class="badge-growth positive">▲ +14.2%</span>
                 </div>
-                <div class="metric-value">₹ {(overviewData.sales_revenue || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div>
+                <div class="metric-value">₹ {Number(overviewData.sales_revenue || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                 <div class="metric-sub">Operating Turnover Income</div>
             </div>
 
@@ -113,7 +113,7 @@
                     <span class="metric-label">Gross Profit Margin</span>
                     <span class="badge-growth positive">▲ +2.1%</span>
                 </div>
-                <div class="metric-value">{(overviewData.gross_margin || 0).toFixed(1)}%</div>
+                <div class="metric-value">{Number(overviewData.gross_margin || 0).toFixed(1)}%</div>
                 <div class="metric-sub">Operating Efficiency Ratio</div>
             </div>
 
@@ -122,7 +122,7 @@
                     <span class="metric-label">Net Operating Profit</span>
                     <span class="badge-growth warning">▼ -1.5%</span>
                 </div>
-                <div class="metric-value">₹ {(overviewData.net_profit || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div>
+                <div class="metric-value">₹ {Number(overviewData.net_profit || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                 <div class="metric-sub">Net Profit Before Tax</div>
             </div>
 

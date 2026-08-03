@@ -41,7 +41,7 @@ func ValidateUserCompanyAccess(ctx context.Context, db DBTX, userID, companyID u
 	if userID == uuid.Nil {
 		if os.Getenv("ALLOW_DEV_ANONYMOUS") == "true" || os.Getenv("ALLOW_DEMO_MODE") == "true" {
 			var isDemo bool
-			err := db.QueryRow(ctx, `SELECT is_demo_visible FROM tally.companies WHERE company_id = $1 AND is_deleted = FALSE`, companyID).Scan(&isDemo)
+			err := db.QueryRow(ctx, `SELECT is_demo_visible FROM tally.companies WHERE company_id = $1 AND is_active = TRUE`, companyID).Scan(&isDemo)
 			if err != nil {
 				return false, nil
 			}

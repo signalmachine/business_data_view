@@ -43,14 +43,14 @@
             label: 'Opening Balance (₹)',
             sortable: true,
             align: 'right',
-            format: (val) => `₹ ${Number(val || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
+            format: (val) => Number(val || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
         },
         {
             key: 'closing_balance',
             label: 'Closing Balance (₹)',
             sortable: true,
             align: 'right',
-            format: (val) => `₹ ${Number(val || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
+            format: (val) => Number(val || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
         }
     ];
 </script>
