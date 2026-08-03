@@ -120,9 +120,9 @@ DATABASE_URL=postgres://appuser:Electron167@localhost:5433/datadev
 ```
 
 ### 3. Bootstrap Admin User Account
-Execute the admin CLI to initialize a clean user account:
+Execute the admin CLI to initialize a clean user account (pass `--admin` for platform admin privileges):
 ```bash
-go run ./cmd/admin create-user --email=admin@company.com --password=SecurePassword123
+go run ./cmd/admin create-user --email=admin@company.com --password=SecurePassword123 --admin
 ```
 
 ### 4. Start Cloud Server Core

@@ -209,58 +209,105 @@ func syncTombstones(ctx context.Context, companyName, companyGUID string) error 
 		currentFY = "FY2027"
 	}
 
-	var fyYear int
-	if _, err := fmt.Sscanf(currentFY, "FY%d", &fyYear); err != nil {
-		fyYear = 2027
-	}
-	fromDate := fmt.Sprintf("%d0401", fyYear-1)
-	toDate := fmt.Sprintf("%d0331", fyYear)
-
-	reqXML, err := tallyxml.BuildVoucherKeysExport(companyName, fromDate, toDate)
-	if err != nil {
-		return fmt.Errorf("failed to build voucher keys request: %w", err)
+	var currFYYear int
+	if _, err := fmt.Sscanf(currentFY, "FY%d", &currFYYear); err != nil {
+		currFYYear = 2027
 	}
 
 	tallyClient := &http.Client{Timeout: 30 * time.Second}
-	tReq, err := http.NewRequestWithContext(ctx, "POST", getTallyURL(), bytes.NewBufferString(reqXML))
-	if err != nil {
-		return fmt.Errorf("failed to create tally request for voucher keys: %w", err)
-	}
-	tReq.Header.Set("Content-Type", "text/xml")
+	cloudClient := &http.Client{Timeout: 30 * time.Second}
 
-	resp, err := tallyClient.Do(tReq)
-	if err != nil {
-		return fmt.Errorf("failed to query local Tally Prime for voucher keys at %s: %w", getTallyURL(), err)
-	}
-	defer resp.Body.Close()
+	// 1. Multi-FY Voucher Tombstone Sweeps (past 5 fiscal years)
+	for yr := currFYYear - 4; yr <= currFYYear; yr++ {
+		fyStr := fmt.Sprintf("FY%d", yr)
+		fromDate := fmt.Sprintf("%d0401", yr-1)
+		toDate := fmt.Sprintf("%d0331", yr)
 
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("tally returned HTTP status %d for voucher keys: %s", resp.StatusCode, string(body))
-	}
+		reqXML, err := tallyxml.BuildVoucherKeysExport(companyName, fromDate, toDate)
+		if err != nil {
+			log.Printf("[Tombstone Warning]: failed to build voucher keys request for %s: %v", fyStr, err)
+			continue
+		}
 
-	decoder := xml.NewDecoder(tallyxml.NewXMLSanitizingReader(resp.Body))
-	var envelope struct {
-		Vouchers []struct {
-			GUID string `xml:"GUID"`
-		} `xml:"BODY>DATA>COLLECTION>VOUCHER"`
-	}
-	if err := decoder.Decode(&envelope); err != nil {
-		return fmt.Errorf("failed to decode voucher keys XML: %w", err)
-	}
+		tReq, err := http.NewRequestWithContext(ctx, "POST", getTallyURL(), bytes.NewBufferString(reqXML))
+		if err != nil {
+			continue
+		}
+		tReq.Header.Set("Content-Type", "text/xml")
 
-	activeGUIDs := make([]string, 0, len(envelope.Vouchers))
-	for _, v := range envelope.Vouchers {
-		g := strings.TrimSpace(v.GUID)
-		if g != "" {
-			activeGUIDs = append(activeGUIDs, g)
+		resp, err := tallyClient.Do(tReq)
+		if err != nil {
+			log.Printf("[Tombstone Warning]: failed to query Tally for voucher keys (%s): %v", fyStr, err)
+			continue
+		}
+
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != http.StatusOK {
+			continue
+		}
+
+		activeGUIDs, err := tallyxml.ParseVoucherKeys(body)
+		if err != nil {
+			continue
+		}
+
+		if err := postTombstonePayload(ctx, cloudClient, companyGUID, "voucher", fyStr, activeGUIDs); err != nil {
+			log.Printf("[Tombstone Warning]: failed to post voucher tombstones for %s: %v", fyStr, err)
 		}
 	}
 
+	// 2. Master Entity Tombstone Sweeps (ledger, stock_item, group, godown)
+	masterTypes := []struct {
+		recordType string
+		collType   string
+	}{
+		{"ledger", "Ledger"},
+		{"stock_item", "StockItem"},
+		{"group", "Group"},
+		{"godown", "Godown"},
+	}
+
+	for _, m := range masterTypes {
+		reqXML := tallyxml.BuildTDLEnvelope(companyName, m.collType, 0)
+		tReq, err := http.NewRequestWithContext(ctx, "POST", getTallyURL(), bytes.NewBufferString(reqXML))
+		if err != nil {
+			continue
+		}
+		tReq.Header.Set("Content-Type", "text/xml")
+
+		resp, err := tallyClient.Do(tReq)
+		if err != nil {
+			log.Printf("[Tombstone Warning]: failed to query Tally for %s keys: %v", m.recordType, err)
+			continue
+		}
+
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != http.StatusOK {
+			continue
+		}
+
+		activeGUIDs, err := parseMasterKeys(body, m.collType)
+		if err != nil {
+			log.Printf("[Tombstone Warning]: failed to parse %s keys: %v", m.recordType, err)
+			continue
+		}
+
+		if err := postTombstonePayload(ctx, cloudClient, companyGUID, m.recordType, "", activeGUIDs); err != nil {
+			log.Printf("[Tombstone Warning]: failed to post %s tombstones: %v", m.recordType, err)
+		}
+	}
+
+	log.Printf("[Sync Cycle]: Successfully completed multi-year voucher and master entity tombstone sweep for %s.", companyName)
+	return nil
+}
+
+func postTombstonePayload(ctx context.Context, client *http.Client, companyGUID, recordType, fiscalYear string, activeGUIDs []string) error {
 	url := getCloudURL() + "/api/v1/sync/tombstones"
 	payload := map[string]any{
-		"record_type":  "voucher",
-		"fiscal_year":  currentFY,
+		"record_type":  recordType,
+		"fiscal_year":  fiscalYear,
 		"active_guids": activeGUIDs,
 	}
 	jsonBytes, err := json.Marshal(payload)
@@ -280,7 +327,6 @@ func syncTombstones(ctx context.Context, companyName, companyGUID string) error 
 		req.Header.Set("X-Company-GUID", companyGUID)
 	}
 
-	client := &http.Client{Timeout: 30 * time.Second}
 	cResp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("cloud tombstone ingestion API error: %w", err)
@@ -289,11 +335,99 @@ func syncTombstones(ctx context.Context, companyName, companyGUID string) error 
 
 	if cResp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(cResp.Body)
-		return fmt.Errorf("cloud tombstone ingestion API returned HTTP %d: %s", cResp.StatusCode, string(body))
+		return fmt.Errorf("cloud tombstone API HTTP %d: %s", cResp.StatusCode, string(body))
+	}
+	return nil
+}
+
+func parseMasterKeys(body []byte, collType string) ([]string, error) {
+	if err := tallyxml.CheckTallyError(body); err != nil {
+		return nil, err
+	}
+	normalized := tallyxml.NormalizeTallyXML(body)
+
+	type masterItemXML struct {
+		GUID     string   `xml:"GUID"`
+		Name     string   `xml:"NAME"`
+		NameList []string `xml:"NAME.LIST>NAME"`
+		LangName []string `xml:"LANGUAGENAME.LIST>NAME.LIST>NAME"`
 	}
 
-	log.Printf("[Sync Cycle]: Successfully completed tombstone deletion sweep for %s (%s) against %d active keys.", companyName, currentFY, len(activeGUIDs))
-	return nil
+	var guids []string
+
+	switch collType {
+	case "Ledger":
+		var env struct {
+			Items []masterItemXML `xml:"BODY>DATA>COLLECTION>LEDGER"`
+		}
+		if err := xml.Unmarshal(normalized, &env); err != nil {
+			return nil, fmt.Errorf("failed to parse Ledger keys XML: %w", err)
+		}
+		for _, item := range env.Items {
+			g := extractMasterIdentifier(item.GUID, item.Name, item.NameList, item.LangName)
+			if g != "" {
+				guids = append(guids, g)
+			}
+		}
+	case "Group":
+		var env struct {
+			Items []masterItemXML `xml:"BODY>DATA>COLLECTION>GROUP"`
+		}
+		if err := xml.Unmarshal(normalized, &env); err != nil {
+			return nil, fmt.Errorf("failed to parse Group keys XML: %w", err)
+		}
+		for _, item := range env.Items {
+			g := extractMasterIdentifier(item.GUID, item.Name, item.NameList, item.LangName)
+			if g != "" {
+				guids = append(guids, g)
+			}
+		}
+	case "StockItem":
+		var env struct {
+			Items []masterItemXML `xml:"BODY>DATA>COLLECTION>STOCKITEM"`
+		}
+		if err := xml.Unmarshal(normalized, &env); err != nil {
+			return nil, fmt.Errorf("failed to parse StockItem keys XML: %w", err)
+		}
+		for _, item := range env.Items {
+			g := extractMasterIdentifier(item.GUID, item.Name, item.NameList, item.LangName)
+			if g != "" {
+				guids = append(guids, g)
+			}
+		}
+	case "Godown":
+		var env struct {
+			Items []masterItemXML `xml:"BODY>DATA>COLLECTION>GODOWN"`
+		}
+		if err := xml.Unmarshal(normalized, &env); err != nil {
+			return nil, fmt.Errorf("failed to parse Godown keys XML: %w", err)
+		}
+		for _, item := range env.Items {
+			g := extractMasterIdentifier(item.GUID, item.Name, item.NameList, item.LangName)
+			if g != "" {
+				guids = append(guids, g)
+			}
+		}
+	default:
+		return nil, fmt.Errorf("unsupported collection type for master keys: %s", collType)
+	}
+
+	return guids, nil
+}
+
+func extractMasterIdentifier(guid, name string, nameList, langName []string) string {
+	g := strings.TrimSpace(guid)
+	if g != "" {
+		return g
+	}
+	n := strings.TrimSpace(name)
+	if n == "" && len(nameList) > 0 {
+		n = strings.TrimSpace(nameList[0])
+	}
+	if n == "" && len(langName) > 0 {
+		n = strings.TrimSpace(langName[0])
+	}
+	return n
 }
 
 

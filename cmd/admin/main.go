@@ -48,7 +48,7 @@ func main() {
 
 func printUsage() {
 	fmt.Println("Usage:")
-	fmt.Println("  admin create-user --email=<email> --password=<password> [--name=<full_name>]")
+	fmt.Println("  admin create-user --email=<email> --password=<password> [--name=<full_name>] [--admin]")
 	fmt.Println("  admin create-connector-key [--email=<email>] [--company-id=<uuid>]")
 }
 
@@ -107,6 +107,7 @@ func handleCreateUser(args []string) {
 	emailFlag := fs.String("email", "", "Email address for the new user account (required)")
 	passwordFlag := fs.String("password", "", "Password for the new user account (required)")
 	nameFlag := fs.String("name", "", "Full name for the new user account (optional)")
+	adminFlag := fs.Bool("admin", false, "Set platform administrator privileges (optional)")
 	if err := fs.Parse(args); err != nil {
 		log.Fatalf("Failed to parse create-user flags: %v", err)
 	}
@@ -133,15 +134,16 @@ func handleCreateUser(args []string) {
 
 	userID := uuid.New()
 	query := `
-		INSERT INTO tally.users (id, email, password_hash, full_name, created_at)
-		VALUES ($1, $2, $3, $4, now())
+		INSERT INTO tally.users (id, email, password_hash, full_name, is_admin, created_at)
+		VALUES ($1, $2, $3, $4, $5, now())
 		ON CONFLICT (email) 
-		DO UPDATE SET password_hash = EXCLUDED.password_hash, full_name = EXCLUDED.full_name
-		RETURNING id
+		DO UPDATE SET password_hash = EXCLUDED.password_hash, full_name = EXCLUDED.full_name, is_admin = EXCLUDED.is_admin
+		RETURNING id, is_admin
 	`
 
 	var returnedID uuid.UUID
-	err = pool.QueryRow(ctx, query, userID, *emailFlag, string(hash), fullName).Scan(&returnedID)
+	var isUserAdmin bool
+	err = pool.QueryRow(ctx, query, userID, *emailFlag, string(hash), fullName, *adminFlag).Scan(&returnedID, &isUserAdmin)
 	if err != nil {
 		log.Fatalf("FATAL: Failed to create or update user: %v", err)
 	}
@@ -149,6 +151,7 @@ func handleCreateUser(args []string) {
 	log.Printf("[Admin CLI Success]: User account configured successfully.")
 	log.Printf("  User ID:   %s", returnedID.String())
 	log.Printf("  Email:     %s", *emailFlag)
+	log.Printf("  Is Admin:  %t", isUserAdmin)
 }
 
 func handleCreateConnectorKey(args []string) {

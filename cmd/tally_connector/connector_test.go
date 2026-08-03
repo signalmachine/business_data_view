@@ -63,3 +63,57 @@ func TestGetTargetCompanyNames_EmptyDiscovered(t *testing.T) {
 	}
 }
 
+func TestParseMasterKeys_Ledger(t *testing.T) {
+	xmlData := []byte(`
+		<ENVELOPE>
+			<BODY>
+				<DATA>
+					<COLLECTION>
+						<LEDGER>
+							<GUID>guid-ledger-1</GUID>
+							<NAME>Sales Account</NAME>
+						</LEDGER>
+						<LEDGER>
+							<GUID>guid-ledger-2</GUID>
+							<NAME>Purchase Account</NAME>
+						</LEDGER>
+					</COLLECTION>
+				</DATA>
+			</BODY>
+		</ENVELOPE>
+	`)
+	guids, err := parseMasterKeys(xmlData, "Ledger")
+	if err != nil {
+		t.Fatalf("parseMasterKeys failed: %v", err)
+	}
+	expected := []string{"guid-ledger-1", "guid-ledger-2"}
+	if !reflect.DeepEqual(guids, expected) {
+		t.Errorf("got %v, want %v", guids, expected)
+	}
+}
+
+func TestParseMasterKeys_Godown(t *testing.T) {
+	xmlData := []byte(`
+		<ENVELOPE>
+			<BODY>
+				<DATA>
+					<COLLECTION>
+						<GODOWN>
+							<GUID>guid-godown-main</GUID>
+							<NAME>Main Location</NAME>
+						</GODOWN>
+					</COLLECTION>
+				</DATA>
+			</BODY>
+		</ENVELOPE>
+	`)
+	guids, err := parseMasterKeys(xmlData, "Godown")
+	if err != nil {
+		t.Fatalf("parseMasterKeys failed: %v", err)
+	}
+	expected := []string{"guid-godown-main"}
+	if !reflect.DeepEqual(guids, expected) {
+		t.Errorf("got %v, want %v", guids, expected)
+	}
+}
+

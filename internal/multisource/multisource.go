@@ -11,6 +11,8 @@ import (
 )
 
 // BuildStripeChargeVoucher builds a balanced Sales voucher for a Stripe charge event.
+// Contract: grossAmtStr MUST be a formatted decimal string (e.g. "10.50" or "100.00").
+// Callers converting integer cents (e.g. 1050) MUST convert to string decimal via fmt.Sprintf("%d.%02d", cents/100, cents%100) before invoking this builder.
 func BuildStripeChargeVoucher(chargeID, dateISO, grossAmtStr, customerName string) (tallywire.VoucherEntry, error) {
 	grossAmt, cond, err := apd.NewFromString(grossAmtStr)
 	if err != nil || cond.Any() {

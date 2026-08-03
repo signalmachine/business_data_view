@@ -91,6 +91,7 @@ func main() {
 	mux.Handle("GET /api/v1/admin/health", jwtAuth(http.HandlerFunc(handleAdminHealthExtended(pool))))
 	mux.Handle("POST /api/v1/admin/credentials", jwtAuth(http.HandlerFunc(handlePostAdminCredentials(pool))))
 	mux.Handle("POST /api/v1/admin/users", jwtAuth(http.HandlerFunc(handlePostAdminCreateUser(pool))))
+	mux.Handle("POST /api/v1/admin/reconcile", jwtAuth(http.HandlerFunc(handlePostReconcile(pool))))
 	mux.Handle("GET /api/v1/dashboard/overview", jwtAuth(http.HandlerFunc(handleDashboardOverview(pool))))
 	mux.Handle("GET /api/v1/reports/ledgers", jwtAuth(http.HandlerFunc(handleGetLedgers(pool))))
 	mux.Handle("GET /api/v1/reports/vouchers", jwtAuth(http.HandlerFunc(handleGetVouchers(pool))))

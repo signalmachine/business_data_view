@@ -504,13 +504,17 @@ func PostTombstones(pool *pgxpool.Pool) http.HandlerFunc {
 		if payload.RecordType == "" {
 			payload.RecordType = "voucher"
 		}
-		if payload.FiscalYear == "" {
-			fy, err := tallyxml.DeriveIndiaFiscalYear(time.Now().Format("2006-01-02"))
-			if err != nil {
-				payload.FiscalYear = "FY2027"
-			} else {
-				payload.FiscalYear = fy
+		if payload.RecordType == "voucher" {
+			if payload.FiscalYear == "" {
+				fy, err := tallyxml.DeriveIndiaFiscalYear(time.Now().Format("2006-01-02"))
+				if err != nil {
+					payload.FiscalYear = "FY2027"
+				} else {
+					payload.FiscalYear = fy
+				}
 			}
+		} else {
+			payload.FiscalYear = ""
 		}
 
 		liveGUIDs := make(map[uuid.UUID]struct{}, len(payload.ActiveGUIDs))

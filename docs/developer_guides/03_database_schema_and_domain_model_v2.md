@@ -139,7 +139,7 @@ Audit ledger of sync job executions for observability.
 #### Additional Audit & Sync Management Tables:
 * `tally.fiscal_year_sync_state`: Per-fiscal-year sync status tracking (`PRIMARY KEY (company_id, fiscal_year)`).
 * `tally.sync_run_fiscal_years`: Association mapping between sync runs and fiscal years (`PRIMARY KEY (run_id, fiscal_year)`).
-* `tally.tombstone_log`: Audit log of soft-deleted entities (`PRIMARY KEY id`, `company_id`, `fiscal_year`, `record_type`, `record_guid`, `sync_run_id`, `detected_at`).
+* `tally.tombstone_log`: Audit log of soft-deleted entities (`PRIMARY KEY id`, `company_id`, `fiscal_year`, `record_type IN ('voucher','ledger','group','stock_item','godown')`, `record_guid`, `sync_run_id`, `detected_at`).
 * `tally.validation_skips`: Audit table tracking records skipped during sync due to validation warnings (`PRIMARY KEY id`, `sync_run_id`, `record_guid`, `reason`, `resolved`, `detected_at`).
 * `tally.voucher_alteration_log`: Historical audit log tracking `alter_id` transitions for vouchers (`PRIMARY KEY id`, `company_id`, `voucher_guid`, `alter_id_before`, `alter_id_after`, `field_changed`, `old_value`, `new_value`, `detected_at`).
 * `tally.credential_events`: Audit log for credential creation, rotation, and revocation events (`PRIMARY KEY id`, `hashed_key`, `event_type`, `occurred_at`, `metadata`).

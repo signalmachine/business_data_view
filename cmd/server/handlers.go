@@ -106,3 +106,7 @@ func handlePostAdminCredentials(pool *pgxpool.Pool) http.HandlerFunc {
 func handlePostAdminCreateUser(pool *pgxpool.Pool) http.HandlerFunc {
 	return handler.PostAdminCreateUser(pool)
 }
+
+func handlePostReconcile(pool *pgxpool.Pool) http.HandlerFunc {
+	return handler.PostReconcile(pool)
+}

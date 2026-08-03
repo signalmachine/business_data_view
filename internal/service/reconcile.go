@@ -1,8 +1,13 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"encoding/xml"
 	"fmt"
+	"io"
+	"net/http"
+	"strings"
 	"time"
 
 	"business_data_view/internal/tallywire"
@@ -10,6 +15,98 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+type HTTPTallyClient struct {
+	TallyURL string
+}
+
+func (c *HTTPTallyClient) FetchTallyMonthlyTotals(ctx context.Context, start, end time.Time) (*tallywire.MonthlyTotals, error) {
+	if c == nil || c.TallyURL == "" {
+		return nil, fmt.Errorf("tally URL unconfigured")
+	}
+	reqXML := fmt.Sprintf(`<ENVELOPE>
+    <HEADER>
+        <VERSION>1</VERSION>
+        <TALLYREQUEST>Export</TALLYREQUEST>
+        <TYPE>Collection</TYPE>
+        <ID>MonthlyVoucherTotals</ID>
+    </HEADER>
+    <BODY>
+        <DESC>
+            <STATICVARIABLES>
+                <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+                <SVFROMDATE TYPE="Date">%s</SVFROMDATE>
+                <SVTODATE TYPE="Date">%s</SVTODATE>
+            </STATICVARIABLES>
+            <TDL>
+                <TDLMESSAGE>
+                    <COLLECTION NAME="MonthlyVoucherTotals">
+                        <TYPE>Voucher</TYPE>
+                        <FETCH>Amount, IsDeemedPositive</FETCH>
+                    </COLLECTION>
+                </TDLMESSAGE>
+            </TDL>
+        </DESC>
+    </BODY>
+</ENVELOPE>`, start.Format("20060102"), end.Format("20060102"))
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	req, err := http.NewRequestWithContext(ctx, "POST", c.TallyURL, bytes.NewBufferString(reqXML))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "text/xml")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query Tally monthly totals at %s: %w", c.TallyURL, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("tally returned HTTP status %d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+
+	var env struct {
+		Vouchers []struct {
+			Amount           string `xml:"AMOUNT"`
+			IsDeemedPositive string `xml:"ISDEEMEDPOSITIVE"`
+		} `xml:"BODY>DATA>COLLECTION>VOUCHER"`
+	}
+	if err := xml.Unmarshal(body, &env); err != nil {
+		return nil, fmt.Errorf("failed to decode Tally monthly totals XML: %w", err)
+	}
+
+	var debits, credits apd.Decimal
+	apdCtx := apd.BaseContext.WithPrecision(34)
+	for _, v := range env.Vouchers {
+		amtStr := strings.TrimSpace(v.Amount)
+		if amtStr == "" {
+			continue
+		}
+		amt, cond, err := apd.NewFromString(amtStr)
+		if err != nil || cond.Any() {
+			continue
+		}
+		amt.Abs(amt)
+		if v.IsDeemedPositive == "Yes" || v.IsDeemedPositive == "1" {
+			_, _ = apdCtx.Add(&debits, &debits, amt)
+		} else {
+			_, _ = apdCtx.Add(&credits, &credits, amt)
+		}
+	}
+
+	return &tallywire.MonthlyTotals{
+		Month:       start.Format("2006-01"),
+		DebitTotal:  debits.Text('f'),
+		CreditTotal: credits.Text('f'),
+	}, nil
+}
 
 type ReconcileResult struct {
 	CompanyID   uuid.UUID `json:"company_id"`

@@ -104,7 +104,17 @@ func TrialBalance(pool *pgxpool.Pool) http.HandlerFunc {
 			return
 		}
 
-		var nodes []trialBalanceNodeDTO
+		type groupData struct {
+			parentGroup string
+			openDec     apd.Decimal
+			debitDec    apd.Decimal
+			creditDec   apd.Decimal
+			closeDec    apd.Decimal
+			children    []trialBalanceNodeDTO
+		}
+
+		groupMap := make(map[string]*groupData)
+		var groupOrder []string
 		var totalDebitDec, totalCreditDec apd.Decimal
 		apdCtx := apd.BaseContext.WithPrecision(34)
 
@@ -140,7 +150,7 @@ func TrialBalance(pool *pgxpool.Pool) http.HandlerFunc {
 			_, _ = apdCtx.Add(&totalDebitDec, &totalDebitDec, &debitDec)
 			_, _ = apdCtx.Add(&totalCreditDec, &totalCreditDec, &creditDec)
 
-			nodes = append(nodes, trialBalanceNodeDTO{
+			lNode := trialBalanceNodeDTO{
 				ID:             item.LedgerName,
 				Name:           item.LedgerName,
 				Parent:         item.ParentGroup,
@@ -151,7 +161,57 @@ func TrialBalance(pool *pgxpool.Pool) http.HandlerFunc {
 				CreditTotal:    creditDec.Text('f'),
 				ClosingBalance: closeValDec.Text('f'),
 				ClosingType:    closeType,
-			})
+			}
+
+			pg := strings.TrimSpace(item.ParentGroup)
+			if pg == "" {
+				pg = "Primary"
+			}
+
+			g, exists := groupMap[pg]
+			if !exists {
+				g = &groupData{parentGroup: pg}
+				groupMap[pg] = g
+				groupOrder = append(groupOrder, pg)
+			}
+			g.children = append(g.children, lNode)
+			_, _ = apdCtx.Add(&g.openDec, &g.openDec, &openDec)
+			_, _ = apdCtx.Add(&g.debitDec, &g.debitDec, &debitDec)
+			_, _ = apdCtx.Add(&g.creditDec, &g.creditDec, &creditDec)
+			_, _ = apdCtx.Add(&g.closeDec, &g.closeDec, &closeDec)
+		}
+
+		var nodes []trialBalanceNodeDTO
+		for _, pgName := range groupOrder {
+			g := groupMap[pgName]
+
+			gOpenType := "Dr"
+			gOpenVal := g.openDec
+			if g.openDec.Sign() < 0 {
+				gOpenType = "Cr"
+				gOpenVal.Abs(&g.openDec)
+			}
+
+			gCloseType := "Dr"
+			gCloseVal := g.closeDec
+			if g.closeDec.Sign() < 0 {
+				gCloseType = "Cr"
+				gCloseVal.Abs(&g.closeDec)
+			}
+
+			gNode := trialBalanceNodeDTO{
+				ID:             pgName,
+				Name:           pgName,
+				IsLedger:       false,
+				OpeningBalance: gOpenVal.Text('f'),
+				OpeningType:    gOpenType,
+				DebitTotal:     g.debitDec.Text('f'),
+				CreditTotal:    g.creditDec.Text('f'),
+				ClosingBalance: gCloseVal.Text('f'),
+				ClosingType:    gCloseType,
+				Children:       g.children,
+			}
+			nodes = append(nodes, gNode)
 		}
 
 		if nodes == nil {
@@ -323,6 +383,8 @@ type balanceSheetResponseDTO struct {
 	Liabilities      []bsItemDTO `json:"liabilities"`
 	TotalLiabilities string      `json:"total_liabilities"`
 	WorkingCapital   string      `json:"working_capital"`
+	IsBalanced       bool        `json:"is_balanced"`
+	ImbalanceAmount  string      `json:"imbalance_amount"`
 }
 
 func BalanceSheet(pool *pgxpool.Pool) http.HandlerFunc {
@@ -417,8 +479,10 @@ func BalanceSheet(pool *pgxpool.Pool) http.HandlerFunc {
 			}
 		}
 
-		var workingCapitalDec apd.Decimal
+		var workingCapitalDec, diffDec apd.Decimal
 		_, _ = apdCtx.Sub(&workingCapitalDec, &totalAssetsDec, &totalLiabilitiesDec)
+		_, _ = apdCtx.Sub(&diffDec, &totalAssetsDec, &totalLiabilitiesDec)
+		isBalanced := diffDec.IsZero()
 
 		resp := balanceSheetResponseDTO{
 			Assets:           assets,
@@ -426,6 +490,8 @@ func BalanceSheet(pool *pgxpool.Pool) http.HandlerFunc {
 			Liabilities:      liabilities,
 			TotalLiabilities: totalLiabilitiesDec.Text('f'),
 			WorkingCapital:   workingCapitalDec.Text('f'),
+			IsBalanced:       isBalanced,
+			ImbalanceAmount:  diffDec.Text('f'),
 		}
 
 		w.Header().Set("Content-Type", "application/json")

@@ -146,6 +146,7 @@ Executes active GUID reconciliation and soft-deletes removed entities.
     ]
   }
   ```
+  *(Supported `record_type` values: `"voucher"`, `"ledger"`, `"group"`, `"stock_item"`, `"godown"`)*
 * **Response:** `200 OK` `{"status": "success", "tombstoned_count": 0}`
 
 ---

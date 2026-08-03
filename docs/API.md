@@ -197,6 +197,7 @@ When `ALLOW_DEMO_MODE=true` is set on the Cloud Core server:
   "active_guids": ["vch-guid-1001", "vch-guid-1002"]
 }
 ```
+*(Supported `record_type` values: `"voucher"`, `"ledger"`, `"group"`, `"stock_item"`, `"godown"`. Note: `fiscal_year` is ignored for non-voucher master types).*
 - **Response (200 OK):**
 ```json
 {

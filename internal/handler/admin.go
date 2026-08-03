@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"business_data_view/internal/auth"
+	"business_data_view/internal/service"
 	"business_data_view/internal/store"
 
 	"github.com/google/uuid"
@@ -257,6 +259,8 @@ func PostAdminCredentials(pool *pgxpool.Pool) http.HandlerFunc {
 			return
 		}
 
+		auth.ClearKeyCache()
+
 		auth.LogCredentialEvent(r.Context(), pool, keyHash, "issued", map[string]any{
 			"company_id": targetCompanyID,
 			"label":      req.Label,
@@ -270,6 +274,58 @@ func PostAdminCredentials(pool *pgxpool.Pool) http.HandlerFunc {
 			"company_id": targetCompanyID,
 			"api_key":    plaintextKey,
 		})
+	}
+}
+
+func PostReconcile(pool *pgxpool.Pool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := r.Context().Value(auth.UserIDKey).(uuid.UUID)
+		if !ok || userID == uuid.Nil {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		var req struct {
+			CompanyID string `json:"company_id"`
+			Month     string `json:"month"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "Invalid request body", http.StatusBadRequest)
+			return
+		}
+
+		companyID, err := uuid.Parse(req.CompanyID)
+		if err != nil {
+			http.Error(w, "Invalid company_id parameter", http.StatusBadRequest)
+			return
+		}
+
+		hasAccess, err := store.ValidateUserCompanyAccess(r.Context(), pool, userID, companyID)
+		if err != nil || !hasAccess {
+			http.Error(w, "Forbidden: company access denied", http.StatusForbidden)
+			return
+		}
+
+		if req.Month == "" {
+			req.Month = time.Now().Format("2006-01")
+		}
+
+		tallyURL := os.Getenv("TALLY_URL")
+		if tallyURL == "" {
+			tallyURL = "http://localhost:9000"
+		}
+
+		reconcileSvc := service.NewReconcileService(pool, &service.HTTPTallyClient{TallyURL: tallyURL})
+		res, err := reconcileSvc.ReconcileMonth(r.Context(), companyID, req.Month)
+		if err != nil {
+			log.Printf("[Post Reconcile Error]: %v", err)
+			http.Error(w, fmt.Sprintf("Reconciliation error: %v", err), http.StatusBadRequest)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(res)
 	}
 }
 

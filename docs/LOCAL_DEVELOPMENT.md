@@ -50,9 +50,9 @@ docker-compose up -d postgres
 ```
 
 ### Step 3: Bootstrap Admin User Account
-Execute the admin CLI to initialize a user account:
+Execute the admin CLI to initialize a user account (pass `--admin` to grant platform administrator privileges):
 ```bash
-go run ./cmd/admin create-user --email=admin@company.com --password=SecurePassword123
+go run ./cmd/admin create-user --email=admin@company.com --password=SecurePassword123 --admin
 # Output:
 # [Admin CLI Success]: User account configured successfully.
 ```

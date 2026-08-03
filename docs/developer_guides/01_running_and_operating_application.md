@@ -65,11 +65,11 @@ go run ./cmd/server
 In a separate terminal, run the admin CLI command to create the initial admin account:
 
 ```bash
-go run ./cmd/admin create-user --email admin@example.com --password AdminSecurePassword123
+go run ./cmd/admin create-user --email admin@example.com --password AdminSecurePassword123 --admin
 ```
 
 **Result:**
-* Creates an entry in `tally.users` with a bcrypt-hashed password.
+* Creates an entry in `tally.users` with a bcrypt-hashed password and sets `is_admin = TRUE` (pass `--admin` for platform admin access or omit for standard user).
 * No further manual SQL scripts or CLI bootstrapping are required after this step.
 
 ---

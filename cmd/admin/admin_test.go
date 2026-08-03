@@ -28,8 +28,9 @@ func TestAdminCreateUserFlagSetParsing(t *testing.T) {
 	emailFlag := fs.String("email", "", "Email address")
 	passwordFlag := fs.String("password", "", "Password")
 	nameFlag := fs.String("name", "", "Full name")
+	adminFlag := fs.Bool("admin", false, "Set admin privileges")
 
-	args := []string{"--email=admin@enterprise.com", "--password=SuperSecret123", "--name=Admin User"}
+	args := []string{"--email=admin@enterprise.com", "--password=SuperSecret123", "--name=Admin User", "--admin"}
 	if err := fs.Parse(args); err != nil {
 		t.Fatalf("failed to parse flags: %v", err)
 	}
@@ -42,6 +43,9 @@ func TestAdminCreateUserFlagSetParsing(t *testing.T) {
 	}
 	if *nameFlag != "Admin User" {
 		t.Errorf("expected name 'Admin User', got %q", *nameFlag)
+	}
+	if !*adminFlag {
+		t.Errorf("expected admin flag to be true")
 	}
 }
 
