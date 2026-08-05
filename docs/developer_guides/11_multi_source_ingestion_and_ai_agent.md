@@ -174,19 +174,17 @@ For extraction tasks requiring strictly schema-conforming JSON responses, `inter
 
 ---
 
-## 5. Executive Audit Digest Endpoint (`POST /api/v1/ai/digest`)
+## 5. AI Agent Endpoints (`internal/handler/ai_agent.go`)
 
-### Request Flow:
-1. Handler receives `POST /api/v1/ai/digest` with request body `{"anomaly_json": "...", "company_id": "<uuid>"}`.
+### 5.1 Executive Audit Digest Endpoint (`POST /api/v1/ai/digest`)
+1. Handler receives `POST /api/v1/ai/digest` with request body `{"company_id": "<uuid>"}`.
 2. Applies strict request body byte limit via `r.Body = http.MaxBytesReader(w, r.Body, 1<<20)` (1 MB payload cap, Rule 4).
-3. If `anomaly_json` is absent but `company_id` is supplied, formats synthetic context `{"company_id": "<uuid>"}`.
-4. Validates payload format via `json.Valid([]byte(req.AnomalyJSON))` prior to invoking external agent services (Rule 4).
-5. Reads Vertex AI settings via `agent.ConfigFromEnv()`. If `GOOGLE_CLOUD_PROJECT` is unconfigured or client initialization fails, safely returns HTTP 200 with a static fallback audit summary.
-6. Instantiates `ag, err := agent.New(agentClient, "You are an expert corporate auditor.")`.
-7. Formats context prompt `"Analyze the following audit anomaly JSON and generate a concise markdown summary:\n%s"` and executes `ag.Run(ctx, prompt)` via the ADK v2 runner runtime.
-8. Returns JSON response:
-   ```json
-   {
-     "digest": "### Audit Summary\n\n- **Status:** Analyzed anomaly dataset cleanly.\n- **Recommendation:** Verify statutory thresholds and vendor PAN records."
-   }
-   ```
+3. Validates payload format via `json.Valid([]byte(req.AnomalyJSON))` prior to invoking external agent services (Rule 4).
+4. Calls OpenAI Responses API / Vertex AI ADK v2 runtime to generate executive compliance audit digest.
+5. Returns JSON response `{"digest": "markdown audit summary"}`.
+
+### 5.2 AI Financial Risk Insights Endpoint (`POST /api/v1/ai/insights`)
+1. Handler receives `POST /api/v1/ai/insights?company_id=<uuid>` with optional JSON configuration payload.
+2. Executes inside `store.WithTenantTx` to compute trial balance, P&L, balance sheet, and compliance statistics.
+3. Formats executive narrative covering liquidity, operational performance, and statutory risk warnings.
+4. Returns JSON response `{"insights": "executive commentary", "status": "ready"}`.

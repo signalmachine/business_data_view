@@ -1,0 +1,53 @@
+# Version control
+.git
+.gitignore
+
+# Environment files & secrets
+.env
+.env.*
+!.env.example
+*.env
+env.txt
+*env*.txt
+
+# Agent & workspace metadata
+.agents/
+AGENTS.md
+
+# Node / Frontend build artifacts & dependencies
+**/node_modules
+**/dist
+**/.svelte-kit
+npm-debug.log*
+
+# Go build & binary artifacts
+*.exe
+*.exe.stackdump
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+bin/
+coverage.out
+server.exe
+tally_connector.exe
+admin.exe
+repl.exe
+seed.exe
+
+# Documentation
+docs/
+
+# Docker build files
+Dockerfile*
+docker-compose*.yml
+.dockerignore
+
+# IDEs & System files
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db

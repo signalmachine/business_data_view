@@ -66,6 +66,7 @@ type VoucherEntry struct {
 	PartyLedgerGUID string          `json:"party_ledger_guid,omitempty"`
 	Amount          string          `json:"amount"`
 	Narration       string          `json:"narration,omitempty"`
+	IsOptional      bool            `json:"is_optional,omitempty"`
 	IsPostdated     bool            `json:"is_postdated,omitempty"`
 	IsCancelled     bool            `json:"is_cancelled,omitempty"`
 	AlterID         int64           `json:"alter_id,omitempty"`
@@ -105,6 +106,8 @@ type StockItemEntry struct {
 	BaseUnits      string `json:"base_units"`
 	OpeningBalance string `json:"opening_balance"`
 	OpeningValue   string `json:"opening_value"`
+	ClosingBalance string `json:"closing_balance,omitempty"`
+	ClosingValue   string `json:"closing_value,omitempty"`
 }
 
 // GroupEntry represents a master account group in the chart of accounts hierarchy.

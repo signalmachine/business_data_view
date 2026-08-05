@@ -34,7 +34,17 @@ The monorepo contains two independent web application frontends built with **Sve
 
 ## 2. Server Reporting Portal (`web/server`)
 
-The Server Reporting Portal provides rich financial statement views, trial balance trees, P&L reports, balance sheets, compliance anomaly tables, and AI executive audit digests.
+The Server Reporting Portal provides rich financial statement views, trial balance trees, P&L reports, balance sheets, statutory registers, compliance anomaly feeds, pattern audits, and AI executive audit digests.
+
+### 2.0 Navigation Architecture & Snake_Case Routes
+The application renders **5 top-bar category tabs** in `+layout.svelte`, with each section featuring a dedicated **Dashboard** page as the first left-bar navigation item:
+- **`Home`**: `/dashboard/overview` (*Dashboard*), `/dashboard/readiness` (*System Readiness*)
+- **`Reports`**: `/reports/dashboard` (*Dashboard*), `/reports/trial_balance`, `/reports/pnl`, `/reports/balance_sheet`, `/reports/day_book`, `/reports/cash_bank_books`, `/reports/sales_register`, `/reports/purchase_register`, `/reports/ledgers`, `/reports/ledger_vouchers`, `/reports/vouchers`
+- **`Analytics`**: `/analytics/dashboard` (*Dashboard*), `/analytics/anomalies`, `/analytics/statutory`, `/analytics/patterns`
+- **`AI Agent`**: `/ai_agent/dashboard` (*Dashboard*), `/ai_agent/digest`, `/ai_agent/insights`
+- **`Admin`**: `/admin/dashboard` (*Dashboard*), `/admin/companies`, `/admin/sync_runs`, `/admin/system_logs`
+
+All directory names and component file names follow strict **`snake_case`**.
 
 ### 2.1 SPA Embedding Mechanism (`//go:embed`)
 SvelteKit is configured to build as a single-page application (`@sveltejs/adapter-static` with fallback `index.html`). The build output (`web/server/dist`) is embedded into `web/server/embed.go` (`package serverui`) using standard library `//go:embed`:

@@ -6,12 +6,17 @@ package service_test
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 
 	"business_data_view/internal/service"
 	"business_data_view/internal/store"
 	"business_data_view/internal/tallywire"
+	"business_data_view/migrations"
 
+	"github.com/golang-migrate/migrate/v4"
+	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5"
+	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -21,6 +26,20 @@ func TestReconcileMonth_Integration(t *testing.T) {
 	connStr := os.Getenv("TEST_DATABASE_URL")
 	if connStr == "" {
 		t.Skip("Skipping ReconcileMonth integration test: TEST_DATABASE_URL environment variable is not set.")
+	}
+
+	mDSN := connStr
+	if strings.HasPrefix(mDSN, "postgres://") {
+		mDSN = "pgx5://" + strings.TrimPrefix(mDSN, "postgres://")
+	} else if strings.HasPrefix(mDSN, "postgresql://") {
+		mDSN = "pgx5://" + strings.TrimPrefix(mDSN, "postgresql://")
+	}
+
+	if d, err := iofs.New(migrations.FS, "."); err == nil {
+		if m, err := migrate.NewWithSourceInstance("iofs", d, mDSN); err == nil {
+			_ = m.Up()
+			m.Close()
+		}
 	}
 
 	ctx := context.Background()
@@ -34,7 +53,16 @@ func TestReconcileMonth_Integration(t *testing.T) {
 		t.Fatalf("test database ping failed: %v", err)
 	}
 
+	userID := uuid.New()
 	companyID := uuid.New()
+	_, err = pool.Exec(ctx, `INSERT INTO tally.users (id, email, password_hash, full_name, is_admin) VALUES ($1, $2, 'hash', 'Test', false) ON CONFLICT (id) DO NOTHING`, userID, userID.String()+"@example.com")
+	if err != nil {
+		t.Fatalf("failed to seed test user: %v", err)
+	}
+	_, err = pool.Exec(ctx, `INSERT INTO tally.companies (company_id, owner_user_id, tally_guid, display_name, is_active) VALUES ($1, $2, $3, 'Test', true) ON CONFLICT (company_id) DO NOTHING`, companyID, userID, companyID.String())
+	if err != nil {
+		t.Fatalf("failed to seed test company: %v", err)
+	}
 	vchGUID := uuid.New().String()
 
 	v := tallywire.VoucherEntry{

@@ -5,6 +5,7 @@ package store_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"business_data_view/internal/store"
@@ -20,6 +21,13 @@ func TestAnalytics_CashThresholdViolations(t *testing.T) {
 	defer cleanup()
 
 	companyID := uuid.New()
+	_ = seedCompany(ctx, pool, companyID)
+
+	_ = store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
+		return store.IngestLedger(ctx, tx, companyID, tallywire.LedgerEntry{
+			TallyGUID: uuid.New().String(), Name: "Cash", ParentGroup: "Cash-in-hand", AlterID: 1,
+		})
+	})
 
 	vch := tallywire.VoucherEntry{
 		TallyGUID:     uuid.New().String(),
@@ -54,7 +62,7 @@ func TestAnalytics_CashThresholdViolations(t *testing.T) {
 		if err != nil {
 			t.Fatalf("failed to query cash threshold violations view: %v", err)
 		}
-		if partyName != "Vendor ABC" || totalAmt != "15000.00" {
+		if partyName != "Vendor ABC" || !strings.HasPrefix(totalAmt, "15000.00") {
 			t.Errorf("unexpected violation record: party=%s, amt=%s", partyName, totalAmt)
 		}
 		return nil

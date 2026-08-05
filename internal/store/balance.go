@@ -1,3 +1,4 @@
+// workflow: voucher-ingestion
 package store
 
 import (

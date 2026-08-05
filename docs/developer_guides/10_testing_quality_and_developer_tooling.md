@@ -97,6 +97,9 @@ Used to bootstrap administrative accounts and generate management API credential
 # Create initial user account
 go run ./cmd/admin create-user --email admin@example.com --password SecureAdminPassword123
 
+# Clear dirty database migration flags (e.g. force version 8)
+go run ./cmd/admin migrate-force --version=8
+
 # Create connector API key linked to a user/company
 go run ./cmd/admin create-connector-key --email admin@example.com --company-id <company-uuid>
 ```

@@ -29,7 +29,10 @@ var keyCache sync.Map
 
 // ClearKeyCache purges the connector API key resolution cache.
 func ClearKeyCache() {
-	keyCache = sync.Map{}
+	keyCache.Range(func(k, _ any) bool {
+		keyCache.Delete(k)
+		return true
+	})
 }
 
 func ConnectorAuthMiddleware(pool *pgxpool.Pool) func(http.Handler) http.Handler {

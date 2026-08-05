@@ -145,7 +145,31 @@ When `ALLOW_DEMO_MODE=true` is set on the Cloud Core server:
 
 ---
 
-### 4. Ingest Master Godowns Batch
+### 4. Ingest Master Stock Items Batch
+- **Endpoint:** `POST /api/v1/masters/stock-items`
+- **Auth:** Connector API Key required
+- **Body:**
+```json
+{
+  "stock_items": [
+    {
+      "tally_guid": "item-guid-101",
+      "alter_id": 305,
+      "name": "Widget Type A",
+      "parent_group": "Primary",
+      "base_units": "Pcs",
+      "opening_balance": "100.00",
+      "opening_value": "5000.00",
+      "closing_balance": "120.00",
+      "closing_value": "6000.00"
+    }
+  ]
+}
+```
+
+---
+
+### 5. Ingest Master Godowns Batch
 - **Endpoint:** `POST /api/v1/masters/godowns`
 - **Auth:** Connector API Key required
 - **Body:**
@@ -164,7 +188,7 @@ When `ALLOW_DEMO_MODE=true` is set on the Cloud Core server:
 
 ---
 
-### 5. Ingest Discovered Companies Batch
+### 6. Ingest Discovered Companies Batch
 - **Endpoint:** `POST /api/v1/masters/companies`
 - **Auth:** Connector API Key required (`X-Connector-API-Key`)
 - **Pre-Binding Requirement:** The API key MUST be bound to a discovered company. Unbound credentials (`company_id IS NULL`) will return `401 Unauthorized` instructing the connector to complete company discovery first.
@@ -186,7 +210,7 @@ When `ALLOW_DEMO_MODE=true` is set on the Cloud Core server:
 
 ---
 
-### 6. Reconcile Sync Tombstones Batch
+### 7. Reconcile Sync Tombstones Batch
 - **Endpoint:** `POST /api/v1/sync/tombstones`
 - **Auth:** Connector API Key required
 - **Body:**
@@ -211,33 +235,61 @@ When `ALLOW_DEMO_MODE=true` is set on the Cloud Core server:
 ## 📊 Statutory Financial Reporting Endpoints
 
 ### 1. Get Trial Balance Statement
-- **Endpoint:** `GET /api/v1/reports/trial-balance?company_id={uuid}`
+- **Endpoint:** `GET /api/v1/reports/trial-balance?company_id={uuid}&hide_zero={true|false}&from_date={YYYY-MM-DD}&to_date={YYYY-MM-DD}`
+- **Parameters:**
+  - `company_id` (required): UUID of the tenant company.
+  - `hide_zero` (optional, default `false`): When `true`, filters out zero-activity ledgers and zero-metric groups on the server.
+  - `from_date` (optional): Start date of reporting period (`YYYY-MM-DD`). When supplied, opening balances reflect accumulated vouchers prior to `from_date`.
+  - `to_date` / `as_of_date` (optional): End date of reporting period (`YYYY-MM-DD`).
 - **Response (200 OK):**
 ```json
 {
   "nodes": [
     {
-      "id": "HDFC Bank Checking",
-      "name": "HDFC Bank Checking",
-      "parent": "Bank Accounts",
-      "is_ledger": true,
+      "id": "Bank Accounts",
+      "name": "Bank Accounts",
+      "is_ledger": false,
       "opening_balance": "50000.00",
       "opening_type": "Dr",
       "debit_total": "150000.00",
       "credit_total": "45000.00",
+      "closing_debit": "155000.00",
+      "closing_credit": "0.00",
       "closing_balance": "155000.00",
-      "closing_type": "Dr"
+      "closing_type": "Dr",
+      "children": [
+        {
+          "id": "HDFC Bank Checking",
+          "name": "HDFC Bank Checking",
+          "parent": "Bank Accounts",
+          "is_ledger": true,
+          "opening_balance": "50000.00",
+          "opening_type": "Dr",
+          "debit_total": "150000.00",
+          "credit_total": "45000.00",
+          "closing_debit": "155000.00",
+          "closing_credit": "0.00",
+          "closing_balance": "155000.00",
+          "closing_type": "Dr"
+        }
+      ]
     }
   ],
-  "total_debit": "150000.00",
-  "total_credit": "150000.00"
+  "total_closing_debit": "155000.00",
+  "total_closing_credit": "155000.00",
+  "net_difference": "0.00",
+  "is_balanced": true
 }
 ```
 
 ---
 
 ### 2. Get Profit & Loss (P&L) Statement
-- **Endpoint:** `GET /api/v1/reports/pnl?company_id={uuid}`
+- **Endpoint:** `GET /api/v1/reports/pnl?company_id={uuid}&from_date={YYYY-MM-DD}&to_date={YYYY-MM-DD}`
+- **Parameters:**
+  - `company_id` (required): UUID of the tenant company.
+  - `from_date` (optional): Start date of reporting period (`YYYY-MM-DD`).
+  - `to_date` (optional): End date of reporting period (`YYYY-MM-DD`).
 - **Response (200 OK):**
 ```json
 {
@@ -269,7 +321,10 @@ When `ALLOW_DEMO_MODE=true` is set on the Cloud Core server:
 ---
 
 ### 3. Get Balance Sheet Statement
-- **Endpoint:** `GET /api/v1/reports/balance-sheet?company_id={uuid}`
+- **Endpoint:** `GET /api/v1/reports/balance-sheet?company_id={uuid}&to_date={YYYY-MM-DD}`
+- **Parameters:**
+  - `company_id` (required): UUID of the tenant company.
+  - `to_date` / `as_of_date` (optional): Cutoff evaluation date (`YYYY-MM-DD`).
 - **Response (200 OK):**
 ```json
 {
@@ -447,6 +502,196 @@ When `ALLOW_DEMO_MODE=true` is set on the Cloud Core server:
       "narration": "Sales of electronics goods"
     }
   ]
+}
+```
+
+---
+
+### 7. Fetch Day Book Register
+- **Endpoint:** `GET /api/v1/reports/daybook?company_id={uuid}`
+- **Auth:** JWT Required
+- **Response (200 OK):**
+```json
+{
+  "data": [
+    {
+      "voucher_guid": "vch-guid-1001",
+      "date": "2026-04-15",
+      "voucher_number": "INV/2026/001",
+      "voucher_type": "Sales",
+      "party_ledger_name": "Acme Corp Ltd",
+      "party_ledger_guid": "lg-cust-acme",
+      "amount": "11800.00",
+      "narration": "Sales invoice billing"
+    }
+  ]
+}
+```
+
+---
+
+### 8. Fetch Cash & Bank Books Register
+- **Endpoint:** `GET /api/v1/reports/cash-bank-books?company_id={uuid}`
+- **Auth:** JWT Required
+- **Response (200 OK):**
+```json
+{
+  "data": [
+    {
+      "voucher_guid": "vch-guid-1002",
+      "date": "2026-04-15",
+      "voucher_number": "PAY/2026/005",
+      "voucher_type": "Payment",
+      "bank_cash_ledger": "HDFC Bank Account",
+      "cash_flow_amount": "-15000.00",
+      "line_narration": "Vendor payout"
+    }
+  ]
+}
+```
+
+---
+
+### 9. Fetch Sales Register
+- **Endpoint:** `GET /api/v1/reports/sales-register?company_id={uuid}`
+- **Auth:** JWT Required
+- **Response (200 OK):**
+```json
+{
+  "data": [
+    {
+      "voucher_guid": "vch-guid-1001",
+      "date": "2026-04-15",
+      "voucher_number": "INV/2026/001",
+      "voucher_type": "Sales",
+      "party_ledger_name": "Acme Corp Ltd",
+      "amount": "11800.00",
+      "narration": "Sales billing"
+    }
+  ]
+}
+```
+
+---
+
+### 10. Fetch Purchase Register
+- **Endpoint:** `GET /api/v1/reports/purchase-register?company_id={uuid}`
+- **Auth:** JWT Required
+- **Response (200 OK):**
+```json
+{
+  "data": [
+    {
+      "voucher_guid": "vch-guid-1003",
+      "date": "2026-04-15",
+      "voucher_number": "PUR/2026/012",
+      "voucher_type": "Purchase",
+      "party_ledger_name": "Supplier Apex",
+      "amount": "45000.00",
+      "narration": "Raw materials purchase"
+    }
+  ]
+}
+```
+
+---
+
+### 11. Fetch Ledger Voucher Cards
+- **Endpoint:** `GET /api/v1/reports/ledger-vouchers?company_id={uuid}&ledger={name_or_guid}`
+- **Auth:** JWT Required
+- **Response (200 OK):**
+```json
+{
+  "data": [
+    {
+      "ledger_guid": "lg-cust-acme",
+      "ledger_name": "Acme Corp Ltd",
+      "date": "2026-04-15",
+      "voucher_number": "INV/2026/001",
+      "voucher_type": "Sales",
+      "party_ledger_name": "Acme Corp Ltd",
+      "debit_amount": "11800.00",
+      "credit_amount": "0.00",
+      "narration": "Sales invoice"
+    }
+  ]
+}
+```
+
+---
+
+### 12. Fetch GST & TDS Statutory Audit Summary
+- **Endpoint:** `GET /api/v1/analytics/statutory?company_id={uuid}`
+- **Auth:** JWT Required
+- **Response (200 OK):**
+```json
+{
+  "cgst_output": 1800.0,
+  "cgst_itc": 900.0,
+  "sgst_output": 1800.0,
+  "sgst_itc": 900.0,
+  "igst_output": 0.0,
+  "igst_itc": 0.0,
+  "tds_sections": [
+    {
+      "section": "TDS 194C",
+      "rate": "Standard Rate",
+      "deposited": 2500.0
+    }
+  ]
+}
+```
+
+---
+
+### 13. Fetch Statistical Pattern Audits (Benford, Reversals, Structuring)
+- **Endpoint:** `GET /api/v1/analytics/patterns?company_id={uuid}`
+- **Auth:** JWT Required
+- **Response (200 OK):**
+```json
+{
+  "benford_digits": [
+    {
+      "ledger_name": "Sales Revenue",
+      "first_digit": 1,
+      "digit_occurrence": 45,
+      "occurrence_percentage": 30.1
+    }
+  ],
+  "same_day_reversals": [
+    {
+      "original_voucher_guid": "vch-1",
+      "reversal_voucher_guid": "vch-2",
+      "date": "2026-04-15",
+      "ledger_name": "Suspense Account",
+      "amount": "5000.00"
+    }
+  ],
+  "structured_payments": [
+    {
+      "voucher_a": "vch-a",
+      "voucher_b": "vch-b",
+      "date_a": "2026-04-15",
+      "date_b": "2026-04-16",
+      "party_ledger_name": "Vendor Cash",
+      "amount_a": "9500.00",
+      "amount_b": "9800.00",
+      "aggregate_amount": "19300.00"
+    }
+  ]
+}
+```
+
+---
+
+### 14. Generate AI Financial Risk Insights
+- **Endpoint:** `POST /api/v1/ai/insights?company_id={uuid}`
+- **Auth:** JWT Required
+- **Response (200 OK):**
+```json
+{
+  "insights": "Executive Summary:\n- Sales Revenue: ₹1250000.00\n- Net Profit: ₹406250.00\n- Compliance Anomalies: 2",
+  "status": "ready"
 }
 ```
 

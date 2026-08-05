@@ -21,16 +21,28 @@
     let selectedIndex = $state(0);
 
     const searchableItems: SearchItem[] = [
-        { id: 'tb', title: 'Trial Balance Statement', path: '/reports/trial-balance', category: 'Statements', description: 'Double-entry debit and credit verification statement' },
+        { id: 'home_dash', title: 'Executive Overview Dashboard', path: '/dashboard/overview', category: 'Statements', description: 'Executive sales, margins, and financial KPIs' },
+        { id: 'reports_dash', title: 'Reports Dashboard', path: '/reports/dashboard', category: 'Statements', description: 'Central hub for financial statements and registers' },
+        { id: 'analytics_dash', title: 'Analytics Dashboard', path: '/analytics/dashboard', category: 'Audit & AI', description: 'Compliance anomalies, GST/TDS, and pattern audits' },
+        { id: 'ai_dash', title: 'AI Agent Dashboard', path: '/ai_agent/dashboard', category: 'Audit & AI', description: 'AI audit digests and financial risk insights' },
+        { id: 'admin_dash', title: 'Admin Dashboard', path: '/admin/dashboard', category: 'Admin', description: 'Platform administration, companies, and sync health' },
+        { id: 'tb', title: 'Trial Balance Statement', path: '/reports/trial_balance', category: 'Statements', description: 'Double-entry debit and credit verification statement' },
         { id: 'pnl', title: 'Profit & Loss Account', path: '/reports/pnl', category: 'Statements', description: 'Operating income, expenses, and net profit overview' },
-        { id: 'bs', title: 'Balance Sheet', path: '/reports/balance-sheet', category: 'Statements', description: 'Assets, liabilities, and capital equity overview' },
-        { id: 'ledgers', title: 'Ledger Master Register', path: '/reports/ledgers', category: 'Registers', description: 'Explore party ledgers, bank accounts, and balances' },
-        { id: 'vouchers', title: 'Voucher Transaction Register', path: '/reports/vouchers', category: 'Registers', description: 'Detailed journal, sales, purchase, and payment entries' },
-        { id: 'anomalies', title: 'Statutory Anomaly Feed', path: '/audit/anomalies', category: 'Audit & AI', description: 'Automated tax and compliance risk audit feed' },
-        { id: 'statutory', title: 'GST & TDS Statutory Audit', path: '/audit/statutory', category: 'Audit & AI', description: 'Reconciliation for GST return filings and TDS deductions' },
-        { id: 'ai-digest', title: 'AI Executive Audit Digest', path: '/audit/ai-digest', category: 'Audit & AI', description: 'AI-generated executive summary of financial health' },
+        { id: 'bs', title: 'Balance Sheet', path: '/reports/balance_sheet', category: 'Statements', description: 'Assets, liabilities, and capital equity overview' },
+        { id: 'day_book', title: 'Day Book Register', path: '/reports/day_book', category: 'Registers', description: 'Chronological accounting journal entries' },
+        { id: 'cash_bank_books', title: 'Cash & Bank Books', path: '/reports/cash_bank_books', category: 'Registers', description: 'Bank accounts and cash-in-hand transaction ledger' },
+        { id: 'sales_register', title: 'Sales Register', path: '/reports/sales_register', category: 'Registers', description: 'Revenue and sales invoice billing register' },
+        { id: 'purchase_register', title: 'Purchase Register', path: '/reports/purchase_register', category: 'Registers', description: 'Procurement and supplier purchase bill register' },
+        { id: 'ledgers', title: 'Ledger Explorer', path: '/reports/ledgers', category: 'Registers', description: 'Explore party ledgers, bank accounts, and balances' },
+        { id: 'ledger_vouchers', title: 'Ledger Voucher Cards', path: '/reports/ledger_vouchers', category: 'Registers', description: 'Detailed debit and credit ledger card transactions' },
+        { id: 'vouchers', title: 'Vouchers List', path: '/reports/vouchers', category: 'Registers', description: 'Detailed journal, sales, purchase, and payment entries' },
+        { id: 'anomalies', title: 'Statutory Anomaly Feed', path: '/analytics/anomalies', category: 'Audit & AI', description: 'Automated tax and compliance risk audit feed' },
+        { id: 'statutory', title: 'GST & TDS Statutory Audit', path: '/analytics/statutory', category: 'Audit & AI', description: 'Reconciliation for GST return filings and TDS deductions' },
+        { id: 'patterns', title: 'Statistical Pattern Audits', path: '/analytics/patterns', category: 'Audit & AI', description: 'Benford law digit distribution & same-day reversal audit' },
+        { id: 'ai-digest', title: 'AI Executive Audit Digest', path: '/ai_agent/digest', category: 'Audit & AI', description: 'AI-generated executive summary of financial health' },
+        { id: 'ai-insights', title: 'AI Financial Risk Insights', path: '/ai_agent/insights', category: 'Audit & AI', description: 'Narrative commentary on company financial status' },
         { id: 'readiness', title: 'System Readiness Dashboard', path: '/dashboard/readiness', category: 'Admin', description: 'Tally connector status and sync queue readiness' },
-        { id: 'sync-runs', title: 'Sync Health & Telemetry', path: '/admin/sync-runs', category: 'Admin', description: 'Inspect background Tally sync execution runs' },
+        { id: 'sync-runs', title: 'Sync Health & Telemetry', path: '/admin/sync_runs', category: 'Admin', description: 'Inspect background Tally sync execution runs' },
         { id: 'companies', title: 'Company Access Control', path: '/admin/companies', category: 'Admin', description: 'Manage multi-tenant company bindings' }
     ];
 

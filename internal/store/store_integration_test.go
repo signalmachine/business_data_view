@@ -6,11 +6,16 @@ package store_test
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 
 	"business_data_view/internal/store"
 	"business_data_view/internal/tallywire"
+	"business_data_view/migrations"
 
+	"github.com/golang-migrate/migrate/v4"
+	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5"
+	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -21,6 +26,20 @@ func setupTestDB(ctx context.Context, t *testing.T) (*pgxpool.Pool, func()) {
 	connStr := os.Getenv("TEST_DATABASE_URL")
 	if connStr == "" {
 		t.Skip("Skipping database integration test: TEST_DATABASE_URL environment variable is not set.")
+	}
+
+	mDSN := connStr
+	if strings.HasPrefix(mDSN, "postgres://") {
+		mDSN = "pgx5://" + strings.TrimPrefix(mDSN, "postgres://")
+	} else if strings.HasPrefix(mDSN, "postgresql://") {
+		mDSN = "pgx5://" + strings.TrimPrefix(mDSN, "postgresql://")
+	}
+
+	if d, err := iofs.New(migrations.FS, "."); err == nil {
+		if m, err := migrate.NewWithSourceInstance("iofs", d, mDSN); err == nil {
+			_ = m.Up()
+			m.Close()
+		}
 	}
 
 	pool, err := pgxpool.New(ctx, connStr)
@@ -39,12 +58,38 @@ func setupTestDB(ctx context.Context, t *testing.T) (*pgxpool.Pool, func()) {
 	return pool, cleanup
 }
 
+func seedTestOwner(ctx context.Context, pool *pgxpool.Pool, userID uuid.UUID) error {
+	_, err := pool.Exec(ctx, `
+		INSERT INTO tally.users (id, email, password_hash, full_name, is_admin, created_at)
+		VALUES ($1, $2, 'hash', 'Test Owner', FALSE, now())
+		ON CONFLICT (id) DO NOTHING
+	`, userID, userID.String()+"@example.com")
+	return err
+}
+
+func seedCompany(ctx context.Context, pool *pgxpool.Pool, companyID uuid.UUID) error {
+	userID := uuid.MustParse("00000000-0000-0000-0000-000000000001")
+	if err := seedTestOwner(ctx, pool, userID); err != nil {
+		return err
+	}
+	_, err := pool.Exec(ctx, `
+		INSERT INTO tally.companies (company_id, owner_user_id, tally_guid, display_name, is_active, registered_at)
+		VALUES ($1, $2, $3, 'Test Company', TRUE, now())
+		ON CONFLICT (company_id) DO NOTHING
+	`, companyID, userID, companyID.String())
+	return err
+}
+
+
 func TestIngestVoucher_InsertAndUpdate(t *testing.T) {
 	ctx := context.Background()
 	pool, cleanup := setupTestDB(ctx, t)
 	defer cleanup()
 
 	companyID := uuid.New()
+	if err := seedCompany(ctx, pool, companyID); err != nil {
+		t.Fatalf("seedCompany failed: %v", err)
+	}
 	vchGUID := uuid.New().String()
 
 	v1 := tallywire.VoucherEntry{
@@ -92,6 +137,7 @@ func TestIngestVoucher_InsertAndUpdate(t *testing.T) {
 	}
 	// Multi-tenant cross-isolation check (Rule 22): verify Company B context sees 0 vouchers
 	companyB := uuid.New()
+	_ = seedCompany(ctx, pool, companyB)
 	err = store.WithTenantTx(ctx, pool, companyB, func(tx pgx.Tx) error {
 		var count int
 		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM tally.vouchers WHERE company_id = $1`, companyB).Scan(&count); err != nil {
@@ -113,6 +159,7 @@ func TestSyncCursors_SetAndGet(t *testing.T) {
 	defer cleanup()
 
 	companyID := uuid.New()
+	_ = seedCompany(ctx, pool, companyID)
 
 	err := store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
 		return store.SetCursor(ctx, tx, companyID, "voucher", 12345)
@@ -153,6 +200,7 @@ func TestIngestLedger_InsertAndUpdate(t *testing.T) {
 	defer cleanup()
 
 	companyID := uuid.New()
+	_ = seedCompany(ctx, pool, companyID)
 	ledgerGUID := uuid.New().String()
 
 	l1 := tallywire.LedgerEntry{
@@ -209,6 +257,7 @@ func TestIngestStockItem_InsertAndUpdate(t *testing.T) {
 	defer cleanup()
 
 	companyID := uuid.New()
+	_ = seedCompany(ctx, pool, companyID)
 	itemGUID := uuid.New().String()
 
 	s1 := tallywire.StockItemEntry{
@@ -250,6 +299,7 @@ func TestIngestGroup_And_Godown(t *testing.T) {
 	defer cleanup()
 
 	companyID := uuid.New()
+	_ = seedCompany(ctx, pool, companyID)
 
 	g := tallywire.GroupEntry{
 		TallyGUID:    uuid.New().String(),
@@ -287,9 +337,13 @@ func TestIngestCompany_And_Discovery(t *testing.T) {
 	defer cleanup()
 
 	cGUID := uuid.New().String()
+	ownerUserID := uuid.New()
+	_ = seedTestOwner(ctx, pool, ownerUserID)
+
 	c1 := store.Company{
 		DisplayName: "Test Enterprise",
 		TallyGUID:   cGUID,
+		OwnerUserID: ownerUserID,
 	}
 
 	cid, err := store.IngestCompany(ctx, pool, c1)
@@ -300,7 +354,6 @@ func TestIngestCompany_And_Discovery(t *testing.T) {
 		t.Fatal("expected non-nil company_id")
 	}
 
-	ownerUserID := uuid.New()
 	disc := store.DiscoveredCompanyParams{
 		TallyGUID:     cGUID,
 		DisplayName:   "Test Enterprise Ltd",
@@ -331,6 +384,7 @@ func TestReconcileTombstones_SuccessPaths(t *testing.T) {
 	defer cleanup()
 
 	companyID := uuid.New()
+	_ = seedCompany(ctx, pool, companyID)
 	vchGUIDStr := uuid.New().String()
 	vchGUID := uuid.MustParse(vchGUIDStr)
 
@@ -358,6 +412,7 @@ func TestReconcileTombstones_SuccessPaths(t *testing.T) {
 
 	// Multi-tenant isolation check (Rule 22): Ingest a voucher for Company B and verify it remains unaffected by Company A tombstone sweep
 	companyB := uuid.New()
+	_ = seedCompany(ctx, pool, companyB)
 	vchB := v
 	vchB.TallyGUID = uuid.New().String()
 	vchBGUID := uuid.MustParse(vchB.TallyGUID)
@@ -374,7 +429,7 @@ func TestReconcileTombstones_SuccessPaths(t *testing.T) {
 	var count int
 	err = store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
 		var err error
-		count, err = store.ReconcileTombstones(ctx, tx, companyID, "voucher", "FY2027", liveGUIDs, 1001)
+		count, err = store.ReconcileTombstones(ctx, tx, companyID, "voucher", "FY2027", liveGUIDs, 0)
 		return err
 	})
 	if err != nil {
@@ -422,6 +477,9 @@ func TestValidateUserCompanyAccess(t *testing.T) {
 	defer cleanup()
 
 	companyID := uuid.New()
+	_ = seedCompany(ctx, pool, companyID)
+	t.Setenv("ALLOW_DEMO_MODE", "true")
+	_, _ = pool.Exec(ctx, "UPDATE tally.companies SET is_demo_visible = TRUE WHERE company_id = $1", companyID)
 
 	// Dev mode bypass with uuid.Nil
 	allowed, err := store.ValidateUserCompanyAccess(ctx, pool, uuid.Nil, companyID)
@@ -449,7 +507,9 @@ func TestReconcileCompanyOpenStatus_MultiTenantIsolation(t *testing.T) {
 	defer cleanup()
 
 	ownerA := uuid.New()
+	_ = seedTestOwner(ctx, pool, ownerA)
 	ownerB := uuid.New()
+	_ = seedTestOwner(ctx, pool, ownerB)
 	guidA := uuid.New().String()
 	guidB := uuid.New().String()
 
@@ -495,6 +555,7 @@ func TestIngestGodown_WithAlterIDAndTombstone(t *testing.T) {
 	defer cleanup()
 
 	companyID := uuid.New()
+	_ = seedCompany(ctx, pool, companyID)
 	godownGUIDStr := uuid.New().String()
 	godownGUID := uuid.MustParse(godownGUIDStr)
 
@@ -511,7 +572,12 @@ func TestIngestGodown_WithAlterIDAndTombstone(t *testing.T) {
 
 	// Reconcile tombstone for godown
 	liveMap := make(map[uuid.UUID]struct{})
-	tombstoned, err := store.ReconcileTombstones(ctx, pool, companyID, "godown", "", liveMap, 1)
+	var tombstoned int
+	err := store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
+		var err error
+		tombstoned, err = store.ReconcileTombstones(ctx, tx, companyID, "godown", "", liveMap, 0)
+		return err
+	})
 	if err != nil {
 		t.Fatalf("ReconcileTombstones for godown failed: %v", err)
 	}
@@ -523,6 +589,56 @@ func TestIngestGodown_WithAlterIDAndTombstone(t *testing.T) {
 	_ = pool.QueryRow(ctx, "SELECT is_deleted FROM tally.godowns WHERE company_id = $1 AND godown_guid = $2", companyID, godownGUID).Scan(&isDeleted)
 	if !isDeleted {
 		t.Errorf("expected godown is_deleted=true after tombstone reconciliation")
+	}
+}
+
+func TestTrialBalance_OpeningStockReflected(t *testing.T) {
+	ctx := context.Background()
+	pool, cleanup := setupTestDB(ctx, t)
+	defer cleanup()
+
+	companyID := uuid.New()
+	if err := seedCompany(ctx, pool, companyID); err != nil {
+		t.Fatalf("seedCompany failed: %v", err)
+	}
+
+	stockItem := tallywire.StockItemEntry{
+		TallyGUID:      uuid.New().String(),
+		AlterID:        1,
+		Name:           "Widget A",
+		ParentGroup:    "Primary",
+		OpeningBalance: "10 Pcs",
+		OpeningValue:   "50000.00",
+		ClosingBalance: "10 Pcs",
+		ClosingValue:   "50000.00",
+	}
+
+	if err := store.IngestStockItem(ctx, pool, companyID, stockItem); err != nil {
+		t.Fatalf("IngestStockItem failed: %v", err)
+	}
+
+	var ledgerName string
+	var opBal, clBal string
+	err := store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT ledger_name, opening_balance::text, closing_balance::text
+			FROM reports.trial_balance
+			WHERE company_id = $1 AND ledger_name = 'Stock-in-Hand'
+		`, companyID).Scan(&ledgerName, &opBal, &clBal)
+	})
+
+	if err != nil {
+		t.Fatalf("failed to query Stock-in-Hand from reports.trial_balance: %v", err)
+	}
+
+	if ledgerName != "Stock-in-Hand" {
+		t.Errorf("expected ledger_name 'Stock-in-Hand', got %q", ledgerName)
+	}
+	if opBal != "50000.0000000000" {
+		t.Errorf("expected opening_balance '50000.0000000000', got %q", opBal)
+	}
+	if clBal != "50000.0000000000" {
+		t.Errorf("expected closing_balance '50000.0000000000', got %q", clBal)
 	}
 }
 

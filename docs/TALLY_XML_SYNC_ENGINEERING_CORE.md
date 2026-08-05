@@ -175,6 +175,7 @@ To ensure full accounting integrity, the TDL query must explicitly fetch top-lev
 | **Bill Allocations** | `AllLedgerEntries.BillAllocations.Name`, `AllLedgerEntries.BillAllocations.BillType`, `AllLedgerEntries.BillAllocations.Amount`, `AllLedgerEntries.BillAllocations.BillCreditPeriod` |
 | **Cost Centers** | `AllLedgerEntries.CategoryAllocations.CostCentreAllocations.Name`, `AllLedgerEntries.CategoryAllocations.CostCentreAllocations.Amount` |
 | **Inventory Lines** | `AllInventoryEntries.StockItemName`, `AllInventoryEntries.BilledQty`, `AllInventoryEntries.Rate`, `AllInventoryEntries.Amount`, `AllInventoryEntries.AccountingAllocations.*` |
+| **Stock Item Master** | `Name`, `Parent`, `BaseUnits`, `Guid`, `MasterID`, `AlterID`, `OpeningBalance`, `OpeningValue`, `ClosingBalance`, `ClosingValue` |
 
 ### 3.5 Key-Existence Request (For Tombstone / Deletion Checks)
 To detect vouchers deleted in Tally Prime, request a lightweight list of active keys (`GUID`, `MasterID`, `AlterID`) within a sliding date range (e.g. last 30 days):
@@ -441,9 +442,9 @@ Vouchers are ingested into PostgreSQL with transaction-safe upserts and alterati
 ```sql
 INSERT INTO tally.vouchers (
     company_id, voucher_guid, data_source, alter_id, fiscal_year, voucher_number,
-    voucher_type, vch_date, party_ledger, party_ledger_guid, amount, narration, is_postdated, is_cancelled
+    voucher_type, vch_date, party_ledger, party_ledger_guid, amount, narration, is_optional, is_postdated, is_cancelled
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 ON CONFLICT (company_id, voucher_guid) DO UPDATE
 SET data_source = EXCLUDED.data_source,
     alter_id = EXCLUDED.alter_id,
@@ -455,6 +456,7 @@ SET data_source = EXCLUDED.data_source,
     party_ledger_guid = EXCLUDED.party_ledger_guid,
     amount = EXCLUDED.amount,
     narration = EXCLUDED.narration,
+    is_optional = EXCLUDED.is_optional,
     is_postdated = EXCLUDED.is_postdated,
     is_cancelled = EXCLUDED.is_cancelled,
     pulled_at = now()

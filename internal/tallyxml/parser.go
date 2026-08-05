@@ -23,6 +23,7 @@ type TallyVoucherXML struct {
 	Narration     string                `xml:"NARRATION"`
 	IsCancelled   string                `xml:"ISCANCELLED"`
 	IsOptional    string                `xml:"ISOPTIONAL"`
+	IsPostdated   string                `xml:"ISPOSTDATED"`
 	LedgerEntries []TallyLedgerEntryXML `xml:"ALLLEDGERENTRIES.LIST"`
 	InvEntries    []TallyInventoryXML   `xml:"ALLINVENTORYENTRIES.LIST"`
 }
@@ -411,7 +412,8 @@ func StreamParseVouchers(r io.Reader, callback func(tallywire.VoucherEntry) erro
 					Amount:         totalVchAmt,
 					Narration:      v.Narration,
 					IsCancelled:    parseBoolDeemed(v.IsCancelled),
-					IsPostdated:    parseBoolDeemed(v.IsOptional),
+					IsOptional:     parseBoolDeemed(v.IsOptional),
+					IsPostdated:    parseBoolDeemed(v.IsPostdated),
 					DataSource:     "tally",
 					Lines:          lines,
 					InventoryLines: invLines,
@@ -481,6 +483,7 @@ func BuildTDLEnvelope(companyName string, collectionType string, alterID int64) 
                     <FETCH>PartyLedgerName</FETCH>
                     <FETCH>Amount</FETCH>
                     <FETCH>IsOptional</FETCH>
+                    <FETCH>IsPostdated</FETCH>
                     <FETCH>IsCancelled</FETCH>
                     <FETCH>Narration</FETCH>
                     <FETCH>AllLedgerEntries.LedgerName</FETCH>
@@ -511,7 +514,8 @@ func BuildTDLEnvelope(companyName string, collectionType string, alterID int64) 
                     <FETCH>OpeningBalance</FETCH>
                     <FETCH>IsBillWise</FETCH>
                     <FETCH>PartyGSTIn</FETCH>
-                    <FETCH>IncomeTaxNumber</FETCH>`
+                    <FETCH>IncomeTaxNumber</FETCH>
+                    <FETCH>LEDSTATENAME</FETCH>`
 	case "Group":
 		fetchFields = `
                     <FETCH>Name</FETCH>
@@ -529,7 +533,9 @@ func BuildTDLEnvelope(companyName string, collectionType string, alterID int64) 
                     <FETCH>MasterID</FETCH>
                     <FETCH>AlterID</FETCH>
                     <FETCH>OpeningBalance</FETCH>
-                    <FETCH>OpeningValue</FETCH>`
+                    <FETCH>OpeningValue</FETCH>
+                    <FETCH>ClosingBalance</FETCH>
+                    <FETCH>ClosingValue</FETCH>`
 	default:
 		fetchFields = `<FETCH>*</FETCH>`
 	}

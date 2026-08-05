@@ -2,6 +2,7 @@ package tallyxml_test
 
 import (
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -392,6 +393,22 @@ func TestCleanTallyXMLEntities_LengthPreservation(t *testing.T) {
 	}
 	if strings.Contains(string(cleaned), "&#4;") || strings.Contains(string(cleaned), "&#x04;") {
 		t.Errorf("cleaned XML still contains control entities: %s", string(cleaned))
+	}
+}
+
+func TestNewXMLSanitizingReader_ControlCharacters(t *testing.T) {
+	rawInput := "Hello \x04 World \x0B Test \x1C String"
+	reader := tallyxml.NewXMLSanitizingReader(strings.NewReader(rawInput))
+	buf, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("failed to read from sanitizing reader: %v", err)
+	}
+	out := string(buf)
+	if strings.ContainsAny(out, "\x04\x0B\x1C") {
+		t.Errorf("sanitizing reader output still contains raw control characters: %q", out)
+	}
+	if out != "Hello   World   Test   String" {
+		t.Errorf("expected sanitized string 'Hello   World   Test   String', got %q", out)
 	}
 }
 

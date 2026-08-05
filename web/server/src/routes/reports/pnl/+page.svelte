@@ -71,7 +71,7 @@
         loading = true;
         errorMessage = '';
 
-        api.reports.pnl(companyId)
+        api.reports.pnl(companyId, appState.fromDate, appState.toDate)
             .then(res => {
                 if (res) pnlData = res;
             })
@@ -85,8 +85,8 @@
 
     $effect(() => {
         const companyId = appState.activeCompanyId;
-        const fromDate = appState.fromDate;
-        const toDate = appState.toDate;
+        const _from = appState.fromDate;
+        const _to = appState.toDate;
         if (!companyId) return;
         loadData();
     });

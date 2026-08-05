@@ -1,3 +1,4 @@
+// workflow: master-sync
 package store
 
 import (
@@ -28,8 +29,14 @@ func IngestLedger(ctx context.Context, db DBTX, companyID uuid.UUID, l tallywire
 	}
 
 	opBal := l.OpeningBalance
-	if parsed, err := tallyxml.ParseTallyOpeningOrClosingBalance(opBal); err == nil {
+	if opBal != "" {
+		parsed, err := tallyxml.ParseTallyOpeningOrClosingBalance(opBal)
+		if err != nil {
+			return fmt.Errorf("ledger %q (guid %s): failed to parse opening balance %q: %w", l.Name, l.TallyGUID, l.OpeningBalance, err)
+		}
 		opBal = parsed
+	} else {
+		opBal = "0.00"
 	}
 
 	_, err := db.Exec(ctx, `
@@ -84,28 +91,67 @@ func IngestStockItem(ctx context.Context, db DBTX, companyID uuid.UUID, s tallyw
 	if opVal == "" {
 		opVal = "0.00"
 	} else {
-		parts := strings.Fields(opVal)
+		dec, cond, err := apd.NewFromString(opVal)
+		if err != nil || cond.Any() {
+			parsed, parseErr := tallyxml.ParseTallyOpeningOrClosingBalance(opVal)
+			if parseErr != nil {
+				return fmt.Errorf("failed to parse opening value %q for item %s: %w", s.OpeningValue, s.Name, parseErr)
+			}
+			dec, cond, err = apd.NewFromString(parsed)
+			if err != nil || cond.Any() {
+				return fmt.Errorf("failed to convert parsed opening value %q for item %s: %w", parsed, s.Name, err)
+			}
+		}
+		dec.Abs(dec)
+		opVal = dec.String()
+	}
+
+	closeBal := strings.TrimSpace(s.ClosingBalance)
+	if closeBal == "" {
+		closeBal = "0"
+	} else {
+		parts := strings.Fields(closeBal)
 		if len(parts) > 0 {
 			dec, cond, err := apd.NewFromString(parts[0])
 			if err != nil || cond.Any() {
-				return fmt.Errorf("failed to parse opening value '%s' (cond: %v) for item %s: %w", s.OpeningValue, cond, s.Name, err)
+				return fmt.Errorf("failed to parse closing balance '%s' (cond: %v) for item %s: %w", s.ClosingBalance, cond, s.Name, err)
 			}
-			opVal = dec.String()
+			closeBal = dec.String()
 		}
+	}
+
+	closeVal := strings.TrimSpace(s.ClosingValue)
+	if closeVal == "" {
+		closeVal = "0.00"
+	} else {
+		dec, cond, err := apd.NewFromString(closeVal)
+		if err != nil || cond.Any() {
+			parsed, parseErr := tallyxml.ParseTallyOpeningOrClosingBalance(closeVal)
+			if parseErr != nil {
+				return fmt.Errorf("failed to parse closing value %q for item %s: %w", s.ClosingValue, s.Name, parseErr)
+			}
+			dec, cond, err = apd.NewFromString(parsed)
+			if err != nil || cond.Any() {
+				return fmt.Errorf("failed to convert parsed closing value %q for item %s: %w", parsed, s.Name, err)
+			}
+		}
+		dec.Abs(dec)
+		closeVal = dec.String()
 	}
 
 	_, err := db.Exec(ctx, `
 		INSERT INTO tally.stock_items (
-			company_id, item_guid, alter_id, name, parent_group, base_units, opening_balance, opening_value
+			company_id, item_guid, alter_id, name, parent_group, base_units, opening_balance, opening_value, closing_balance, closing_value
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		ON CONFLICT (company_id, item_guid) DO UPDATE
 		SET name = EXCLUDED.name, parent_group = EXCLUDED.parent_group,
 			base_units = EXCLUDED.base_units, alter_id = EXCLUDED.alter_id,
 			opening_balance = EXCLUDED.opening_balance, opening_value = EXCLUDED.opening_value,
+			closing_balance = EXCLUDED.closing_balance, closing_value = EXCLUDED.closing_value,
 			is_deleted = FALSE, deleted_at = NULL
-		WHERE EXCLUDED.alter_id > tally.stock_items.alter_id OR EXCLUDED.alter_id = 0
-	`, companyID, itemGUID, s.AlterID, s.Name, s.ParentGroup, s.BaseUnits, opBal, opVal)
+		WHERE (EXCLUDED.alter_id > tally.stock_items.alter_id) OR ($11 != 'tally')
+	`, companyID, itemGUID, s.AlterID, s.Name, s.ParentGroup, s.BaseUnits, opBal, opVal, closeBal, closeVal, dataSource)
 	return err
 }
 
@@ -131,8 +177,8 @@ func IngestGroup(ctx context.Context, db DBTX, companyID uuid.UUID, g tallywire.
 		SET name = EXCLUDED.name, parent = EXCLUDED.parent, primary_group = EXCLUDED.primary_group,
 			is_revenue = EXCLUDED.is_revenue, alter_id = EXCLUDED.alter_id,
 			is_deleted = FALSE, deleted_at = NULL
-		WHERE EXCLUDED.alter_id > tally.groups.alter_id OR EXCLUDED.alter_id = 0
-	`, companyID, groupGUID, g.AlterID, g.Name, g.Parent, g.PrimaryGroup, g.IsRevenue)
+		WHERE (EXCLUDED.alter_id > tally.groups.alter_id) OR ($8 != 'tally')
+	`, companyID, groupGUID, g.AlterID, g.Name, g.Parent, g.PrimaryGroup, g.IsRevenue, dataSource)
 	return err
 }
 
@@ -157,7 +203,7 @@ func IngestGodown(ctx context.Context, db DBTX, companyID uuid.UUID, godown tall
 		ON CONFLICT (company_id, godown_guid) DO UPDATE
 		SET name = EXCLUDED.name, parent = EXCLUDED.parent, alter_id = EXCLUDED.alter_id,
 			is_deleted = FALSE, deleted_at = NULL
-		WHERE EXCLUDED.alter_id > tally.godowns.alter_id OR EXCLUDED.alter_id = 0
-	`, companyID, godownGUID, godown.AlterID, godown.Name, godown.Parent)
+		WHERE (EXCLUDED.alter_id > tally.godowns.alter_id) OR ($6 != 'tally')
+	`, companyID, godownGUID, godown.AlterID, godown.Name, godown.Parent, dataSource)
 	return err
 }

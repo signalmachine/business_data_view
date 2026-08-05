@@ -67,3 +67,18 @@ func TestAdminCreateConnectorKeyFlagSetParsing(t *testing.T) {
 	}
 }
 
+func TestAdminMigrateForceFlagSetParsing(t *testing.T) {
+	fs := flag.NewFlagSet("migrate-force", flag.ContinueOnError)
+	versionFlag := fs.Int("version", -1, "Version number")
+
+	args := []string{"--version=9"}
+	if err := fs.Parse(args); err != nil {
+		t.Fatalf("failed to parse flags: %v", err)
+	}
+
+	if *versionFlag != 9 {
+		t.Errorf("expected version 9, got %d", *versionFlag)
+	}
+}
+
+

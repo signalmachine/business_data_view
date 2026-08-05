@@ -1,3 +1,6 @@
+DROP TRIGGER IF EXISTS trg_voucher_balance_check_insert ON tally.voucher_lines;
+DROP TRIGGER IF EXISTS trg_voucher_balance_check_update ON tally.voucher_lines;
+DROP TRIGGER IF EXISTS trg_voucher_balance_check_delete ON tally.voucher_lines;
 DROP TRIGGER IF EXISTS trg_voucher_balance_check ON tally.voucher_lines;
 DROP FUNCTION IF EXISTS tally.fn_check_voucher_balance();
 DROP TRIGGER IF EXISTS trg_auto_grant_company_owner ON tally.companies;

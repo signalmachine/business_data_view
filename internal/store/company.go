@@ -1,3 +1,4 @@
+// workflow: company-discovery
 package store
 
 import (

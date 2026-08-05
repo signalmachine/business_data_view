@@ -242,3 +242,37 @@ func TestLogCredentialEvent_NilPool(t *testing.T) {
 	auth.LogCredentialEvent(context.Background(), nil, "dummy-hash", "issued", map[string]any{"test": true})
 }
 
+func TestClearKeyCache(t *testing.T) {
+	auth.ClearKeyCache()
+}
+
+func TestConnectorAuthMiddleware_PreBinding(t *testing.T) {
+	middleware := auth.ConnectorAuthMiddleware(nil)
+	var capturedUserID uuid.UUID
+	var capturedCompID uuid.UUID
+	nextHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if uid, ok := r.Context().Value(auth.UserIDKey).(uuid.UUID); ok {
+			capturedUserID = uid
+		}
+		if cid, ok := r.Context().Value(auth.CompanyIDKey).(uuid.UUID); ok {
+			capturedCompID = cid
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+
+	handler := middleware(nextHandler)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/companies", nil)
+	req.Header.Set("X-Connector-API-Key", "test-prebound-key")
+	rec := httptest.NewRecorder()
+
+	handler.ServeHTTP(rec, req)
+
+	// Since pool is nil and key is not cached, middleware returns 500 without panic
+	if rec.Code != http.StatusInternalServerError {
+		t.Errorf("expected status 500 when pool is nil, got %d", rec.Code)
+	}
+	_ = capturedUserID
+	_ = capturedCompID
+}
+

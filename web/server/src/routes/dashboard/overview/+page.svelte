@@ -36,7 +36,7 @@
 
     // Monthly Sales vs Expense Trend Data for SVG Area Chart
     let salesTrendData = $derived.by(() => {
-        const baseRev = overviewData.sales_revenue || 12450000;
+        const baseRev = Number(overviewData.sales_revenue || 12450000);
         const baseExp = baseRev * (1 - (overviewData.gross_margin || 42.5) / 100);
 
         const months = ['Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan', 'Feb', 'Mar'];
@@ -51,7 +51,7 @@
 
     // Asset vs Liability Composition Data for SVG Donut Chart
     let assetCompositionData = $derived.by(() => {
-        const rev = overviewData.sales_revenue || 12450000;
+        const rev = Number(overviewData.sales_revenue || 12450000);
         return [
             { label: 'Current Assets', value: Math.round(rev * 0.45), color: '#3b82f6' },
             { label: 'Fixed Assets', value: Math.round(rev * 0.30), color: '#10b981' },

@@ -1,8 +1,10 @@
+// workflow: master-sync, voucher-ingestion, company-discovery, tombstone-sweep
 package handler
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"time"
@@ -193,25 +195,71 @@ func PostLedgers(pool *pgxpool.Pool) http.HandlerFunc {
 			return
 		}
 
-		var maxAlterID int64
-		err := store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
-			for _, l := range payload.Ledgers {
-				if err := store.IngestLedger(ctx, tx, companyID, l); err != nil {
-					return err
-				}
-				if l.AlterID > maxAlterID {
-					maxAlterID = l.AlterID
-				}
-			}
-			if maxAlterID > 0 {
-				if err := store.SetCursor(ctx, tx, companyID, "ledger", maxAlterID); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
+		if pool == nil {
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		tx, err := pool.Begin(ctx)
 		if err != nil {
 			log.Printf("[Post Ledgers Error]: %v", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+		defer tx.Rollback(ctx)
+
+		if _, err := tx.Exec(ctx, "SELECT set_config('app.company_id', $1, true)", companyID.String()); err != nil {
+			log.Printf("[Tenant Tx Error]: %v", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		type rejectedItem struct {
+			Name   string `json:"name"`
+			Reason string `json:"reason"`
+		}
+		var rejected []rejectedItem
+		results := make(map[string]int)
+		var maxAlterID int64
+
+		for _, l := range payload.Ledgers {
+			spTx, err := tx.Begin(ctx)
+			if err != nil {
+				log.Printf("[Savepoint Error]: %v", err)
+				http.Error(w, "Internal server error", http.StatusInternalServerError)
+				return
+			}
+
+			if err := store.IngestLedger(ctx, spTx, companyID, l); err != nil {
+				_ = spTx.Rollback(ctx)
+				log.Printf("[Ledger Ingest Error] %q: %v", l.Name, err)
+				rejected = append(rejected, rejectedItem{Name: l.Name, Reason: err.Error()})
+				results["rejected"]++
+				continue
+			}
+			if err := spTx.Commit(ctx); err != nil {
+				log.Printf("[Savepoint Commit Error] %q: %v", l.Name, err)
+				rejected = append(rejected, rejectedItem{Name: l.Name, Reason: "savepoint commit failure"})
+				results["rejected"]++
+				continue
+			}
+
+			results["upserted"]++
+			if l.AlterID > maxAlterID {
+				maxAlterID = l.AlterID
+			}
+		}
+
+		if maxAlterID > 0 {
+			if err := store.SetCursor(ctx, tx, companyID, "ledger", maxAlterID); err != nil {
+				log.Printf("[Set Cursor Error]: %v", err)
+				http.Error(w, "Failed to update sync cursor", http.StatusInternalServerError)
+				return
+			}
+		}
+
+		if err := tx.Commit(ctx); err != nil {
+			log.Printf("[Tx Commit Error]: %v", err)
 			http.Error(w, "Internal server error", http.StatusInternalServerError)
 			return
 		}
@@ -220,7 +268,12 @@ func PostLedgers(pool *pgxpool.Pool) http.HandlerFunc {
 		updateCompanyLastSyncedAt(ctx, pool, companyID)
 
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"status": "success", "count": len(payload.Ledgers), "cursor": maxAlterID})
+		json.NewEncoder(w).Encode(map[string]any{
+			"status":   "success",
+			"results":  results,
+			"rejected": rejected,
+			"cursor":   maxAlterID,
+		})
 	}
 }
 
@@ -243,25 +296,71 @@ func PostStockItems(pool *pgxpool.Pool) http.HandlerFunc {
 			return
 		}
 
-		var maxAlterID int64
-		err := store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
-			for _, s := range payload.StockItems {
-				if err := store.IngestStockItem(ctx, tx, companyID, s); err != nil {
-					return err
-				}
-				if s.AlterID > maxAlterID {
-					maxAlterID = s.AlterID
-				}
-			}
-			if maxAlterID > 0 {
-				if err := store.SetCursor(ctx, tx, companyID, "stock_item", maxAlterID); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
+		if pool == nil {
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		tx, err := pool.Begin(ctx)
 		if err != nil {
 			log.Printf("[Post Stock Items Error]: %v", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+		defer tx.Rollback(ctx)
+
+		if _, err := tx.Exec(ctx, "SELECT set_config('app.company_id', $1, true)", companyID.String()); err != nil {
+			log.Printf("[Tenant Tx Error]: %v", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		type rejectedItem struct {
+			Name   string `json:"name"`
+			Reason string `json:"reason"`
+		}
+		var rejected []rejectedItem
+		results := make(map[string]int)
+		var maxAlterID int64
+
+		for _, s := range payload.StockItems {
+			spTx, err := tx.Begin(ctx)
+			if err != nil {
+				log.Printf("[Savepoint Error]: %v", err)
+				http.Error(w, "Internal server error", http.StatusInternalServerError)
+				return
+			}
+
+			if err := store.IngestStockItem(ctx, spTx, companyID, s); err != nil {
+				_ = spTx.Rollback(ctx)
+				log.Printf("[Stock Item Ingest Error] %q: %v", s.Name, err)
+				rejected = append(rejected, rejectedItem{Name: s.Name, Reason: err.Error()})
+				results["rejected"]++
+				continue
+			}
+			if err := spTx.Commit(ctx); err != nil {
+				log.Printf("[Savepoint Commit Error] %q: %v", s.Name, err)
+				rejected = append(rejected, rejectedItem{Name: s.Name, Reason: "savepoint commit failure"})
+				results["rejected"]++
+				continue
+			}
+
+			results["upserted"]++
+			if s.AlterID > maxAlterID {
+				maxAlterID = s.AlterID
+			}
+		}
+
+		if maxAlterID > 0 {
+			if err := store.SetCursor(ctx, tx, companyID, "stock_item", maxAlterID); err != nil {
+				log.Printf("[Set Cursor Error]: %v", err)
+				http.Error(w, "Failed to update sync cursor", http.StatusInternalServerError)
+				return
+			}
+		}
+
+		if err := tx.Commit(ctx); err != nil {
+			log.Printf("[Tx Commit Error]: %v", err)
 			http.Error(w, "Internal server error", http.StatusInternalServerError)
 			return
 		}
@@ -270,7 +369,12 @@ func PostStockItems(pool *pgxpool.Pool) http.HandlerFunc {
 		updateCompanyLastSyncedAt(ctx, pool, companyID)
 
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"status": "success", "count": len(payload.StockItems), "cursor": maxAlterID})
+		json.NewEncoder(w).Encode(map[string]any{
+			"status":   "success",
+			"results":  results,
+			"rejected": rejected,
+			"cursor":   maxAlterID,
+		})
 	}
 }
 
@@ -293,25 +397,71 @@ func PostGroups(pool *pgxpool.Pool) http.HandlerFunc {
 			return
 		}
 
-		var maxAlterID int64
-		err := store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
-			for _, g := range payload.Groups {
-				if err := store.IngestGroup(ctx, tx, companyID, g); err != nil {
-					return err
-				}
-				if g.AlterID > maxAlterID {
-					maxAlterID = g.AlterID
-				}
-			}
-			if maxAlterID > 0 {
-				if err := store.SetCursor(ctx, tx, companyID, "group", maxAlterID); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
+		if pool == nil {
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		tx, err := pool.Begin(ctx)
 		if err != nil {
 			log.Printf("[Post Groups Error]: %v", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+		defer tx.Rollback(ctx)
+
+		if _, err := tx.Exec(ctx, "SELECT set_config('app.company_id', $1, true)", companyID.String()); err != nil {
+			log.Printf("[Tenant Tx Error]: %v", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		type rejectedItem struct {
+			Name   string `json:"name"`
+			Reason string `json:"reason"`
+		}
+		var rejected []rejectedItem
+		results := make(map[string]int)
+		var maxAlterID int64
+
+		for _, g := range payload.Groups {
+			spTx, err := tx.Begin(ctx)
+			if err != nil {
+				log.Printf("[Savepoint Error]: %v", err)
+				http.Error(w, "Internal server error", http.StatusInternalServerError)
+				return
+			}
+
+			if err := store.IngestGroup(ctx, spTx, companyID, g); err != nil {
+				_ = spTx.Rollback(ctx)
+				log.Printf("[Group Ingest Error] %q: %v", g.Name, err)
+				rejected = append(rejected, rejectedItem{Name: g.Name, Reason: err.Error()})
+				results["rejected"]++
+				continue
+			}
+			if err := spTx.Commit(ctx); err != nil {
+				log.Printf("[Savepoint Commit Error] %q: %v", g.Name, err)
+				rejected = append(rejected, rejectedItem{Name: g.Name, Reason: "savepoint commit failure"})
+				results["rejected"]++
+				continue
+			}
+
+			results["upserted"]++
+			if g.AlterID > maxAlterID {
+				maxAlterID = g.AlterID
+			}
+		}
+
+		if maxAlterID > 0 {
+			if err := store.SetCursor(ctx, tx, companyID, "group", maxAlterID); err != nil {
+				log.Printf("[Set Cursor Error]: %v", err)
+				http.Error(w, "Failed to update sync cursor", http.StatusInternalServerError)
+				return
+			}
+		}
+
+		if err := tx.Commit(ctx); err != nil {
+			log.Printf("[Tx Commit Error]: %v", err)
 			http.Error(w, "Internal server error", http.StatusInternalServerError)
 			return
 		}
@@ -320,7 +470,12 @@ func PostGroups(pool *pgxpool.Pool) http.HandlerFunc {
 		updateCompanyLastSyncedAt(ctx, pool, companyID)
 
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"status": "success", "count": len(payload.Groups), "cursor": maxAlterID})
+		json.NewEncoder(w).Encode(map[string]any{
+			"status":   "success",
+			"results":  results,
+			"rejected": rejected,
+			"cursor":   maxAlterID,
+		})
 	}
 }
 
@@ -343,25 +498,71 @@ func PostGodowns(pool *pgxpool.Pool) http.HandlerFunc {
 			return
 		}
 
-		var maxAlterID int64
-		err := store.WithTenantTx(ctx, pool, companyID, func(tx pgx.Tx) error {
-			for _, g := range payload.Godowns {
-				if err := store.IngestGodown(ctx, tx, companyID, g); err != nil {
-					return err
-				}
-				if g.AlterID > maxAlterID {
-					maxAlterID = g.AlterID
-				}
-			}
-			if maxAlterID > 0 {
-				if err := store.SetCursor(ctx, tx, companyID, "godown", maxAlterID); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
+		if pool == nil {
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		tx, err := pool.Begin(ctx)
 		if err != nil {
 			log.Printf("[Post Godowns Error]: %v", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+		defer tx.Rollback(ctx)
+
+		if _, err := tx.Exec(ctx, "SELECT set_config('app.company_id', $1, true)", companyID.String()); err != nil {
+			log.Printf("[Tenant Tx Error]: %v", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		type rejectedItem struct {
+			Name   string `json:"name"`
+			Reason string `json:"reason"`
+		}
+		var rejected []rejectedItem
+		results := make(map[string]int)
+		var maxAlterID int64
+
+		for _, g := range payload.Godowns {
+			spTx, err := tx.Begin(ctx)
+			if err != nil {
+				log.Printf("[Savepoint Error]: %v", err)
+				http.Error(w, "Internal server error", http.StatusInternalServerError)
+				return
+			}
+
+			if err := store.IngestGodown(ctx, spTx, companyID, g); err != nil {
+				_ = spTx.Rollback(ctx)
+				log.Printf("[Godown Ingest Error] %q: %v", g.Name, err)
+				rejected = append(rejected, rejectedItem{Name: g.Name, Reason: err.Error()})
+				results["rejected"]++
+				continue
+			}
+			if err := spTx.Commit(ctx); err != nil {
+				log.Printf("[Savepoint Commit Error] %q: %v", g.Name, err)
+				rejected = append(rejected, rejectedItem{Name: g.Name, Reason: "savepoint commit failure"})
+				results["rejected"]++
+				continue
+			}
+
+			results["upserted"]++
+			if g.AlterID > maxAlterID {
+				maxAlterID = g.AlterID
+			}
+		}
+
+		if maxAlterID > 0 {
+			if err := store.SetCursor(ctx, tx, companyID, "godown", maxAlterID); err != nil {
+				log.Printf("[Set Cursor Error]: %v", err)
+				http.Error(w, "Failed to update sync cursor", http.StatusInternalServerError)
+				return
+			}
+		}
+
+		if err := tx.Commit(ctx); err != nil {
+			log.Printf("[Tx Commit Error]: %v", err)
 			http.Error(w, "Internal server error", http.StatusInternalServerError)
 			return
 		}
@@ -370,7 +571,12 @@ func PostGodowns(pool *pgxpool.Pool) http.HandlerFunc {
 		updateCompanyLastSyncedAt(ctx, pool, companyID)
 
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"status": "success", "count": len(payload.Godowns), "cursor": maxAlterID})
+		json.NewEncoder(w).Encode(map[string]any{
+			"status":   "success",
+			"results":  results,
+			"rejected": rejected,
+			"cursor":   maxAlterID,
+		})
 	}
 }
 
@@ -413,7 +619,12 @@ func PostCompanies(pool *pgxpool.Pool) http.HandlerFunc {
 		userID, _ := ctx.Value(auth.UserIDKey).(uuid.UUID)
 
 		if tenantCompanyID != uuid.Nil {
-			_ = pool.QueryRow(ctx, `SELECT owner_user_id FROM tally.companies WHERE company_id = $1`, tenantCompanyID).Scan(&ownerUserID)
+			err := pool.QueryRow(ctx, `SELECT owner_user_id FROM tally.companies WHERE company_id = $1`, tenantCompanyID).Scan(&ownerUserID)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				log.Printf("[Post Companies Error] resolving owner_user_id: %v", err)
+				http.Error(w, "Internal server error", http.StatusInternalServerError)
+				return
+			}
 		}
 		if ownerUserID == uuid.Nil && userID != uuid.Nil {
 			ownerUserID = userID
@@ -452,7 +663,12 @@ func PostCompanies(pool *pgxpool.Pool) http.HandlerFunc {
 				return
 			}
 			if c.CurrentlyOpen {
-				_, _ = tx.Exec(ctx, `UPDATE tally.connector_credentials SET company_id = $1 WHERE company_id IS NULL OR company_id = $2`, discoveredID, tenantCompanyID)
+				_, err := tx.Exec(ctx, `UPDATE tally.connector_credentials SET company_id = $1 WHERE (company_id IS NULL OR company_id = $2) AND user_id = $3`, discoveredID, tenantCompanyID, ownerUserID)
+				if err != nil {
+					log.Printf("[Post Companies Error] updating credential company_id: %v", err)
+					http.Error(w, "Internal server error", http.StatusInternalServerError)
+					return
+				}
 				auth.ClearKeyCache()
 				openGUIDs = append(openGUIDs, c.TallyGUID)
 			}

@@ -57,20 +57,28 @@ go run ./cmd/server
 
 **Automated Behaviors:**
 * Connects to PostgreSQL connection pool (`*pgxpool.Pool`).
-* Automatically runs embedded SQL migrations (`migrations/0001_init.up.sql` through `0006_credential_user_id.up.sql`).
-* Creates all database schemas (`tally`, `reports`, `analytics`), tables, deferred constraint triggers, indexes, and Row-Level Security (RLS) policies.
+* Automatically runs embedded SQL migrations (`migrations/0001_init.up.sql` through `0010_fix_analytics_postdated_filter.up.sql`).
+* Creates all database schemas (`tally`, `reports`, `analytics`), tables, deferred constraint triggers, indexes, views, and Row-Level Security (RLS) policies.
 * Starts listening on `http://localhost:8080`.
 
-### Step 1.3: Bootstrap Platform Admin Account (CLI — Run Once)
+### Step 1.3: Bootstrap Platform Admin Account & Database Recovery (CLI — Run Once)
 In a separate terminal, run the admin CLI command to create the initial admin account:
 
 ```bash
 go run ./cmd/admin create-user --email admin@example.com --password AdminSecurePassword123 --admin
 ```
 
+#### Clearing Dirty Migration Flags (`migrate-force`):
+If a previous migration attempt failed or was interrupted leaving the database in a dirty state (`version = N, dirty = true`), use `migrate-force` to force a clean version state:
+
+```bash
+# Clear dirty state and force migration version (e.g. version 8)
+go run ./cmd/admin migrate-force --version=8
+```
+
 **Result:**
 * Creates an entry in `tally.users` with a bcrypt-hashed password and sets `is_admin = TRUE` (pass `--admin` for platform admin access or omit for standard user).
-* No further manual SQL scripts or CLI bootstrapping are required after this step.
+* Clears dirty database migration flags without raw SQL edits in `psql`.
 
 ---
 
@@ -92,7 +100,7 @@ go run ./cmd/admin create-user --email admin@example.com --password AdminSecureP
 ### Step 2.3: Start Tally Connector Daemon
 On the local computer running Tally Prime (with Tally Prime open on port 9000):
 
-1. Configure `.env` for the connector:
+1. Configure environment variables in `cmd/tally_connector/.env` (copied from `cmd/tally_connector/.env.example`):
    ```ini
    CLOUD_URL=http://localhost:8080
    TALLY_URL=http://localhost:9000

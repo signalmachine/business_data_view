@@ -39,6 +39,8 @@ func main() {
 		handleCreateUser(os.Args[2:])
 	case "create-connector-key":
 		handleCreateConnectorKey(os.Args[2:])
+	case "migrate-force":
+		handleMigrateForce(os.Args[2:])
 	default:
 		fmt.Printf("Unknown subcommand: %s\n\n", subcommand)
 		printUsage()
@@ -50,6 +52,7 @@ func printUsage() {
 	fmt.Println("Usage:")
 	fmt.Println("  admin create-user --email=<email> --password=<password> [--name=<full_name>] [--admin]")
 	fmt.Println("  admin create-connector-key [--email=<email>] [--company-id=<uuid>]")
+	fmt.Println("  admin migrate-force --version=<version_number>")
 }
 
 func runMigrations() {
@@ -245,5 +248,45 @@ func handleCreateConnectorKey(args []string) {
 	log.Printf("  API Key:    %s", plaintextKey)
 	log.Printf("\n[IMPORTANT]: Set CONNECTOR_API_KEY=%s in your .env file or pass via -api-key flag to tally_connector.", plaintextKey)
 }
+
+func handleMigrateForce(args []string) {
+	fs := flag.NewFlagSet("migrate-force", flag.ExitOnError)
+	versionFlag := fs.Int("version", -1, "Version number to force in schema_migrations (required)")
+	if err := fs.Parse(args); err != nil {
+		log.Fatalf("Failed to parse migrate-force flags: %v", err)
+	}
+
+	if *versionFlag < 0 {
+		log.Fatalf("FATAL: --version=<int> is required.")
+	}
+
+	migratorDSN := os.Getenv("MIGRATION_DATABASE_URL")
+	if migratorDSN == "" {
+		migratorDSN = os.Getenv("DATABASE_URL")
+	}
+	if migratorDSN == "" {
+		log.Fatalf("FATAL: DATABASE_URL or MIGRATION_DATABASE_URL is not set — add it to your .env file")
+	}
+	if strings.HasPrefix(migratorDSN, "postgres://") {
+		migratorDSN = "pgx5://" + strings.TrimPrefix(migratorDSN, "postgres://")
+	} else if strings.HasPrefix(migratorDSN, "postgresql://") {
+		migratorDSN = "pgx5://" + strings.TrimPrefix(migratorDSN, "postgresql://")
+	}
+	d, err := iofs.New(migrations.FS, ".")
+	if err != nil {
+		log.Fatalf("failed to create iofs source: %v", err)
+	}
+	m, err := migrate.NewWithSourceInstance("iofs", d, migratorDSN)
+	if err != nil {
+		log.Fatalf("failed to create migrator: %v", err)
+	}
+	defer m.Close()
+
+	if err := m.Force(*versionFlag); err != nil {
+		log.Fatalf("FATAL: Failed to force migration version %d: %v", *versionFlag, err)
+	}
+	log.Printf("[Admin CLI Success]: Forced database migration version to %d (dirty flag cleared).", *versionFlag)
+}
+
 
 

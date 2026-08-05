@@ -167,15 +167,23 @@ Executes active GUID reconciliation and soft-deletes removed entities.
 
 ### 4.3 Dashboard & Financial Reporting Endpoints
 * `GET /api/v1/dashboard/overview?company_id=<uuid>`: Summary metrics (`sales_revenue`, `gross_margin`, `net_profit`, `anomalies_count`, `recent_vouchers`).
-* `GET /api/v1/reports/trial-balance?company_id=<uuid>`: Statutory Trial Balance tree report (`nodes`, `total_debit`, `total_credit`).
-* `GET /api/v1/reports/pnl?company_id=<uuid>`: Statutory Profit & Loss report (`sales_revenue`, `cost_of_goods_sold`, `gross_profit`, `indirect_expenses`, `net_profit`).
-* `GET /api/v1/reports/balance-sheet?company_id=<uuid>`: Statutory Balance Sheet report (`assets`, `total_assets`, `liabilities`, `total_liabilities`, `working_capital`).
+* `GET /api/v1/reports/trial-balance?company_id=<uuid>&hide_zero={true|false}&from_date={YYYY-MM-DD}&to_date={YYYY-MM-DD}`: Statutory Trial Balance tree report (`nodes`, `total_closing_debit`, `total_closing_credit`, `net_difference`, `is_balanced`).
+* `GET /api/v1/reports/pnl?company_id=<uuid>&from_date={YYYY-MM-DD}&to_date={YYYY-MM-DD}`: Statutory Profit & Loss report (`sales_revenue`, `cost_of_goods_sold`, `gross_profit`, `indirect_expenses`, `net_profit`).
+* `GET /api/v1/reports/balance-sheet?company_id=<uuid>&to_date={YYYY-MM-DD}`: Statutory Balance Sheet report (`assets`, `total_assets`, `liabilities`, `total_liabilities`, `working_capital`, `is_balanced`, `imbalance_amount`).
+* `GET /api/v1/reports/daybook?company_id=<uuid>`: Chronological journal entries day book register.
+* `GET /api/v1/reports/cash-bank-books?company_id=<uuid>`: Bank and cash account transaction cash-flow ledger.
+* `GET /api/v1/reports/sales-register?company_id=<uuid>`: Sales invoice billing register.
+* `GET /api/v1/reports/purchase-register?company_id=<uuid>`: Purchase bill procurement register.
 * `GET /api/v1/reports/ledgers?company_id=<uuid>`: Drill-down ledger list report. Accepts optional `&search=<term>` parameter to filter ledgers by name.
+* `GET /api/v1/reports/ledger-vouchers?company_id=<uuid>&ledger=<name_or_guid>`: Ledger voucher card transactions.
 * `GET /api/v1/reports/vouchers?company_id=<uuid>`: Drill-down voucher list report (`data`: up to 500 recent vouchers).
 
-### 4.4 Analytics & AI Executive Digest Endpoints
+### 4.4 Analytics & AI Agent Endpoints
 * `GET /api/v1/anomalies?company_id=<uuid>`: Compliance anomaly scan across 7 statutory views (`gst_tax_mismatch`, `cash_threshold_violations`, `tds_no_pan_violations`, `structured_payments`, `related_party_proxies`, `same_day_reversals`, `benfords_law_check`). Returns `{"data": [...]}`.
-* `POST /api/v1/ai/digest`: Generate AI executive audit digest using Vertex AI Gemini ADK v2 (`1 MB` limit). Accepts `{"anomaly_json": "...", "company_id": "<uuid>"}` or `{"company_id": "<uuid>"}`. Returns `{"digest": "markdown audit summary"}`.
+* `GET /api/v1/analytics/statutory?company_id=<uuid>`: GST output vs Input Tax Credit (ITC) reconciliation and TDS section compliance summary.
+* `GET /api/v1/analytics/patterns?company_id=<uuid>`: Benford's Law leading digit frequency, same-day reversing entries, and 3-day split cash payment structuring warnings.
+* `POST /api/v1/ai/digest`: Generate AI executive audit digest using OpenAI ADK / Vertex AI (`1 MB` limit). Accepts `{"company_id": "<uuid>"}`. Returns `{"digest": "markdown summary"}`.
+* `POST /api/v1/ai/insights?company_id=<uuid>`: Generate AI financial risk insights and narrative commentary (`1 MB` limit). Returns `{"insights": "narrative commentary"}`.
 
 ---
 

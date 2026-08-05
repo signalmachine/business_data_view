@@ -13,47 +13,57 @@ export interface TrialBalanceNode {
     name: string;
     parent?: string;
     is_ledger: boolean;
-    opening_balance: number | string;
-    opening_type: 'Dr' | 'Cr';
-    debit_total: number | string;
-    credit_total: number | string;
-    closing_debit?: number | string;
-    closing_credit?: number | string;
-    closing_balance: number | string;
-    closing_type: 'Dr' | 'Cr';
+    opening_balance: string;
+    opening_type: string;
+    debit_total: string;
+    credit_total: string;
+    closing_debit: string;
+    closing_credit: string;
+    closing_balance: string;
+    closing_type: string;
     children?: TrialBalanceNode[];
+}
+
+export interface TrialBalanceResponse {
+    nodes: TrialBalanceNode[];
+    total_closing_debit: string;
+    total_closing_credit: string;
+    net_difference: string;
+    is_balanced: boolean;
 }
 
 export interface PnLSectionItem {
     name: string;
     parent_group?: string;
-    amount: number | string;
+    amount: string;
 }
 
 export interface PnLSection {
     section_name: string;
-    total: number | string;
+    total: string;
     items: PnLSectionItem[];
 }
 
 export interface PnLReport {
     sales_revenue: PnLSection;
     cost_of_goods_sold: PnLSection;
-    gross_profit: number | string;
+    gross_profit: string;
     indirect_expenses: PnLSection;
-    net_profit: number | string;
+    net_profit: string;
 }
 
 export interface BalanceSheetReport {
-    assets: { name: string; amount: number }[];
-    total_assets: number;
-    liabilities: { name: string; amount: number }[];
-    total_liabilities: number;
-    working_capital: number;
+    assets: { name: string; amount: string }[];
+    total_assets: string;
+    liabilities: { name: string; amount: string }[];
+    total_liabilities: string;
+    working_capital: string;
+    is_balanced?: boolean;
+    imbalance_amount?: string;
 }
 
 export interface LedgerItem {
-    guid: string;
+    guid?: string;
     name: string;
     parent: string;
     opening_balance: number | string;
@@ -62,7 +72,7 @@ export interface LedgerItem {
 }
 
 export interface VoucherItem {
-    guid: string;
+    guid?: string;
     voucher_type: string;
     voucher_number: string;
     date: string;
@@ -71,18 +81,85 @@ export interface VoucherItem {
     narration?: string;
 }
 
+export interface DayBookEntry {
+    voucher_guid: string;
+    date: string;
+    voucher_number: string;
+    voucher_type: string;
+    party_ledger_name: string;
+    party_ledger_guid?: string;
+    amount: string;
+    narration?: string;
+}
+
+export interface CashBankBookEntry {
+    voucher_guid: string;
+    date: string;
+    voucher_number: string;
+    voucher_type: string;
+    bank_cash_ledger: string;
+    cash_flow_amount: string;
+    line_narration?: string;
+}
+
+export interface LedgerVoucherEntry {
+    ledger_guid: string;
+    ledger_name: string;
+    date: string;
+    voucher_number: string;
+    voucher_type: string;
+    party_ledger_name: string;
+    party_ledger_guid?: string;
+    debit_amount: string;
+    credit_amount: string;
+    narration?: string;
+}
+
 export interface AnomalyItem {
-    id: string;
-    title: string;
+    id?: string;
+    title?: string;
     description: string;
-    severity: 'High' | 'Medium' | 'Low';
-    category: 'GST' | 'TDS' | 'Benford' | 'Cash Limit';
+    severity: 'HIGH' | 'MEDIUM' | 'LOW' | 'High' | 'Medium' | 'Low';
+    category: string;
     affected_record?: string;
     amount?: number | string;
 }
 
+export interface BenfordDigit {
+    ledger_name: string;
+    first_digit: number;
+    digit_occurrence: number;
+    occurrence_percentage: number;
+}
+
+export interface SameDayReversal {
+    original_voucher_guid: string;
+    reversal_voucher_guid: string;
+    date: string;
+    ledger_name: string;
+    amount: string;
+}
+
+export interface StructuredPayment {
+    voucher_a: string;
+    voucher_b: string;
+    date_a: string;
+    date_b: string;
+    party_ledger_name: string;
+    amount_a: string;
+    amount_b: string;
+    aggregate_amount: string;
+}
+
+export interface PatternAuditReport {
+    benford_digits: BenfordDigit[];
+    same_day_reversals: SameDayReversal[];
+    structured_payments: StructuredPayment[];
+}
+
 export interface AIDigestResponse {
     digest?: string;
+    insights?: string;
     executive_summary?: string;
     audit_risks?: string[];
     liquidity_insights?: string[];

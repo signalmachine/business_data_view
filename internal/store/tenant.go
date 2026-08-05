@@ -52,6 +52,8 @@ func ValidateUserCompanyAccess(ctx context.Context, db DBTX, userID, companyID u
 	var exists bool
 	err := db.QueryRow(ctx, `
 		SELECT EXISTS (
+			SELECT 1 FROM tally.users WHERE id = $2 AND is_admin = TRUE
+			UNION
 			SELECT 1 FROM tally.companies WHERE company_id = $1 AND owner_user_id = $2
 			UNION
 			SELECT 1 FROM tally.company_access WHERE company_id = $1 AND user_id = $2

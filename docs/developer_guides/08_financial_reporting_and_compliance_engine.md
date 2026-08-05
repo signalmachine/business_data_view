@@ -7,7 +7,7 @@
 
 ## 1. Statutory Financial Reporting Views (`reports.*`)
 
-Statutory financial reports are defined as real-time SQL views inside the `reports` database schema (`migrations/0002_reporting_views.up.sql`).
+Statutory financial reports are defined as real-time SQL views inside the `reports` database schema (`migrations/0014_financial_reporting_fixes.up.sql`).
 
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
@@ -16,44 +16,85 @@ Statutory financial reports are defined as real-time SQL views inside the `repor
 │   Raw Ledger Entries  ──►  reports.trial_balance    ──► Trial Balance  │
 │   (tally.voucher_lines)                                    Report API  │
 │                                │                                       │
+│   Stock Valuations    ──►  reports.stock_           ──► P&L / Balance  │
+│   (tally.stock_items)      valuation_entries               Sheet API   │
+│                                │                                       │
 │                                ├─► reports.pnl     ──────► P&L Report  │
 │                                │                                       │
-│                                └─► reports.balance_sheet ──► Balance   │
-│                                                            Sheet Report│
+│                                ├─► reports.balance_sheet ──► Balance   │
+│                                │                             Sheet     │
+│                                └─► reports.daybook ────► Day Book      │
+│                                    reports.cash_bank_books  Register   │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
-### 1.1 Trial Balance View (`reports.trial_balance`)
-Aggregates ledger line debits and credits across opening balances and transactional movements per company and ledger:
+The HTTP handler layer in `internal/handler/` is organized into category-focused files:
+- `reports_financial.go`: `TrialBalance`, `PnL`, `BalanceSheet` (supports dynamic `from_date` / `to_date` parameter filtering)
+- `reports_registers.go`: `DayBook`, `CashBankBooks`, `SalesRegister`, `PurchaseRegister`
+- `reports_ledgers.go`: `GetLedgers`, `LedgerVouchers`, `GetVouchers`
+- `analytics_compliance.go`: `Anomalies`, `StatutoryAudit`
+- `analytics_anomalies.go`: `PatternAudits` (Benford's Law, Same-Day Reversals, Structured Payments)
+- `ai_agent.go`: `AIDigest`, `AIInsights`
+
+### 1.1 Base Views (`reports.ledgers_all` & `reports.stock_valuation_entries`)
+`reports.ledgers_all` is a pure passthrough for physical ledger masters from `tally.ledgers`.
+
+`reports.stock_valuation_entries` serves as the single source of truth for stock valuation entries consumed across reporting views:
+- **Opening Stock**: Classified under `primary_group = 'Direct Expenses'` (+amount debit).
+- **Closing Stock Asset**: Classified under `primary_group = 'Current Assets'` (+amount asset).
+- **Closing Stock Valuation Credit**: Classified under `primary_group = 'Direct Expenses'` (-amount valuation credit offsetting COGS).
 
 ```sql
-CREATE OR REPLACE VIEW reports.trial_balance WITH (security_invoker = true) AS
+CREATE OR REPLACE VIEW reports.stock_valuation_entries WITH (security_invoker = true) AS
 SELECT
-    l.company_id,
-    l.ledger_guid,
-    l.name AS ledger_name,
-    l.parent_group,
-    l.opening_balance,
-    COALESCE(SUM(CASE WHEN v.voucher_guid IS NOT NULL AND vl.side = 'debit' THEN vl.amount ELSE 0 END), 0) AS total_debit,
-    COALESCE(SUM(CASE WHEN v.voucher_guid IS NOT NULL AND vl.side = 'credit' THEN vl.amount ELSE 0 END), 0) AS total_credit,
-    l.opening_balance
-      + COALESCE(SUM(CASE WHEN v.voucher_guid IS NOT NULL AND vl.side = 'debit' THEN vl.amount 
-                          WHEN v.voucher_guid IS NOT NULL AND vl.side = 'credit' THEN -vl.amount ELSE 0 END), 0) AS closing_balance
-FROM tally.ledgers l
-LEFT JOIN tally.voucher_lines vl
-  ON vl.company_id = l.company_id AND vl.ledger_guid = l.ledger_guid
-LEFT JOIN tally.vouchers v
-  ON v.company_id = vl.company_id AND v.voucher_guid = vl.voucher_guid
- AND NOT v.is_deleted AND NOT v.is_cancelled AND NOT v.is_optional AND NOT v.is_scenario AND NOT v.is_postdated
-WHERE NOT l.is_deleted
-GROUP BY l.company_id, l.ledger_guid, l.name, l.parent_group, l.opening_balance;
+    company_id,
+    md5(company_id::text || ':opening-stock')::uuid AS ledger_guid,
+    'Opening Stock' AS ledger_name,
+    'Current Assets' AS parent_group,
+    'Direct Expenses' AS primary_group,
+    COALESCE(SUM(opening_value), 0)::numeric(28,10) AS amount
+FROM tally.stock_items
+WHERE NOT is_deleted
+GROUP BY company_id
+HAVING SUM(opening_value) <> 0
+
+UNION ALL
+
+SELECT
+    company_id,
+    md5(company_id::text || ':closing-stock-asset')::uuid,
+    'Closing Stock',
+    'Current Assets',
+    'Current Assets',
+    COALESCE(SUM(closing_value), 0)::numeric(28,10)
+FROM tally.stock_items
+WHERE NOT is_deleted
+GROUP BY company_id
+HAVING SUM(closing_value) <> 0
+
+UNION ALL
+
+SELECT
+    company_id,
+    md5(company_id::text || ':closing-stock-cogs-credit')::uuid,
+    'Closing Stock (Valuation Credit)',
+    'Current Assets',
+    'Direct Expenses',
+    -1 * COALESCE(SUM(closing_value), 0)::numeric(28,10)
+FROM tally.stock_items
+WHERE NOT is_deleted
+GROUP BY company_id
+HAVING SUM(closing_value) <> 0;
 ```
 
-### 1.2 Profit & Loss View (`reports.pnl`)
-Uses recursive CTE group hierarchy (`reports.group_hierarchy`) to filter ledgers belonging to Sales Accounts, Purchase Accounts, Direct Expenses, Indirect Expenses, Direct Incomes, and Indirect Incomes categories.
+### 1.2 Trial Balance View (`reports.trial_balance`)
+Joins `reports.ledgers_all` and `reports.stock_valuation_entries` to aggregate ledger line debits and credits across opening balances and transactional movements per company and ledger.
 
-### 1.3 Balance Sheet View (`reports.balance_sheet`)
-Uses group hierarchy to filter balance sheet assets, liabilities, and capital accounts, ensuring total assets equals total liabilities and equity.
+### 1.3 Profit & Loss View (`reports.pnl`)
+Combines ledger transactions belonging to Sales Accounts, Purchase Accounts, Direct Expenses, Indirect Expenses, Direct Incomes, and Indirect Incomes with Closing Stock valuation credit entries under `Direct Expenses` to compute exact Cost of Goods Sold ($\text{COGS} = \text{Opening Stock} + \text{Purchases} + \text{Direct Expenses} - \text{Closing Stock}$).
+
+### 1.4 Balance Sheet View (`reports.balance_sheet`)
+Combines asset, liability, and capital account balances with Closing Stock asset entries from `reports.stock_valuation_entries`. In Go handlers, period Net Profit flows into Liabilities (`Profit & Loss A/c (Current Period)`) and Working Capital is derived as $\text{Current Assets} - \text{Current Liabilities}$.
 
 ---
 

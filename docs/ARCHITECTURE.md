@@ -31,8 +31,8 @@ All tenant tables reside in the `tally` schema and are partitioned by composite 
   - `tally.groups`: Master account groups (`group_guid`, `name`, `parent`, `primary_group`).
   - `tally.ledgers`: Master ledgers (`ledger_guid`, `name`, `parent_group`, `tax_subtype`, `opening_balance`, `gstin`, `pan`).
   - `tally.godowns`: Master warehouses (`godown_guid`, `name`, `parent`, `alter_id`, `deleted_at`).
-  - `tally.stock_items`: Master inventory items (`item_guid`, `name`, `opening_balance`, `opening_value`).
-
+  - `tally.stock_items`: Master inventory items (`item_guid`, `name`, `opening_balance`, `opening_value`, `closing_balance`, `closing_value`).
+ 
 - **Double-Entry Transactions:**
   - `tally.vouchers`: Header records (`voucher_guid`, `data_source`, `alter_id`, `vch_date`, `amount`, `party_ledger_guid`).
   - `tally.voucher_lines`: Line items (`line_order`, `ledger_guid`, `amount`, `side`, `is_deemed_positive`).
@@ -129,19 +129,21 @@ EXECUTE FUNCTION tally.fn_check_voucher_balance();
 
 1. **Authentication:** Request header `X-Connector-API-Key` is hashed (SHA-256) and verified against `tally.connector_credentials`.
 2. **APD Double-Entry Validation:** Go function `store.ValidateDoubleEntry` checks that $\sum \text{Debits} - \sum \text{Credits} = 0$ using `apd.Decimal`.
-3. **Savepoint Protection:** Each voucher item executes within a nested transaction savepoint (`spTx`). If ingestion fails for a single voucher, the savepoint rolls back without invalidating the parent batch transaction.
+3. **Savepoint Protection:** Each voucher item executes within a nested transaction savepoint (`spTx`). If ingestion fails for a single voucher, the savepoint rolls back without invalidating the parent batch transaction. Master data ingestion endpoints (`PostLedgers`, `PostStockItems`, `PostGroups`, `PostGodowns`) similarly isolate per-record ingestion using savepoints and return structured execution statistics and rejected item arrays.
 4. **High-Throughput Lines Stream:** Voucher header is upserted via `ON CONFLICT (company_id, voucher_guid) DO UPDATE`, followed by deleting existing lines and bulk-streaming new lines using `pgx.CopyFrom`.
 
 ---
 
-## 6. Statutory & Compliance Views (`migrations/0002_reporting_views.up.sql`)
+## 6. Statutory & Compliance Views (`migrations/0002_reporting_views.up.sql`, `migrations/0013_stock_trading_account_and_closing_stock_asset.up.sql`)
 
 ### 6.1 Statutory Views (`reports.*`)
+- `reports.group_hierarchy`: Recursive CTE resolving group hierarchies anchored on top-level categories (including `LOWER(parent) = 'primary'`).
+- `reports.ledgers_all`: Base view mapping physical ledgers from `tally.ledgers` (stock is excluded from the trial balance base view to guarantee $0.00$ balance statement equality).
 - `reports.daybook`: Chronological voucher list.
 - `reports.cash_bank_books`: Cash flow register filtering Bank/Cash ledgers.
-- `reports.trial_balance`: Aggregates opening balance, total debits, total credits, and closing balance per ledger.
-- `reports.pnl`: Aggregates revenue and expense ledger totals grouped by primary group hierarchy.
-- `reports.balance_sheet`: Aggregates asset, liability, and equity ledger closing balances.
+- `reports.trial_balance`: Aggregates opening balance, total debits, total credits, and closing balance per physical ledger, joined with `reports.group_hierarchy`. Go handler computes gross debit and gross credit accumulators per group (`ClosingDebit` / `ClosingCredit`) and supports server-side `?hide_zero=true` filtering.
+- `reports.pnl`: Aggregates revenue and expense ledgers along with Trading Account Opening Stock (debit under `Direct Expenses`) and Closing Stock valuation credit (credit under `Direct Expenses`) sourced from `reports.stock_valuation_entries`.
+- `reports.balance_sheet`: Aggregates asset, liability, and equity ledgers, including Closing Stock as a Current Asset (sourced from `reports.stock_valuation_entries`) and current period Net Profit (dynamically calculated from `reports.pnl`). In Go handlers, Working Capital is derived as $\text{Current Assets} - \text{Current Liabilities}$.
 
 ### 6.2 Compliance Audit Views (`analytics.*`)
 - `analytics.gst_tax_mismatch`: Flags IGST on intrastate sales or CGST/SGST on interstate sales.

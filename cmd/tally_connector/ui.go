@@ -127,17 +127,21 @@ func handleLocalCursors(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
 	syncStateMu.RLock()
-	defer syncStateMu.RUnlock()
+	localCursors := make(map[string]int64, len(lastCursors))
+	for k, v := range lastCursors {
+		localCursors[k] = v
+	}
+	currCloudURL := cloudURL
+	currAPIKey := apiKey
+	syncStateMu.RUnlock()
 
 	items := []LocalCursorItem{}
 	masterTypes := []string{"group", "ledger", "stock_item", "godown", "voucher"}
 
-	currCloudURL := getCloudURL()
-	currAPIKey := getAPIKey()
 	client := &http.Client{Timeout: 3 * time.Second}
 	for _, mType := range masterTypes {
-		cursorVal := lastCursors[mType]
-		if cursorVal == 0 {
+		cursorVal := localCursors[mType]
+		if cursorVal == 0 && currCloudURL != "" {
 			req, err := http.NewRequest("GET", currCloudURL+"/api/v1/sync/status?record_type="+mType, nil)
 			if err == nil {
 				if currAPIKey != "" {

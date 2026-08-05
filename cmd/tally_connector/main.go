@@ -51,27 +51,47 @@ func getAPIKey() string {
 }
 
 
-func main() {
-	if err := config.LoadEnv(); err != nil {
-		log.Printf("[Config Warning]: Failed to load .env file: %v", err)
+func loadConnectorEnv() {
+	if _, err := os.Stat("cmd/tally_connector/.env"); err == nil {
+		_ = config.LoadEnv("cmd/tally_connector/.env")
+		return
 	}
+	// If running from repository root, do not fall back to root .env
+	if _, err := os.Stat("go.mod"); err == nil {
+		return
+	}
+	// Otherwise (e.g. running directly inside cmd/tally_connector or standalone directory), load local .env
+	if _, err := os.Stat(".env"); err == nil {
+		_ = config.LoadEnv(".env")
+	}
+}
 
-	flag.StringVar(&cloudURL, "cloud-url", os.Getenv("CLOUD_URL"), "Cloud Server Core URL (e.g. http://localhost:8080)")
-	flag.StringVar(&tallyURL, "tally-url", os.Getenv("TALLY_URL"), "Local Tally Prime XML HTTP URL (e.g. http://localhost:9000)")
-	flag.StringVar(&apiKey, "api-key", os.Getenv("CONNECTOR_API_KEY"), "Connector Authentication API Key")
+func main() {
+	loadConnectorEnv()
+
+	var flagCloudURL, flagTallyURL, flagAPIKey string
+	flag.StringVar(&flagCloudURL, "cloud-url", os.Getenv("CLOUD_URL"), "Cloud Server Core URL (e.g. http://localhost:8080)")
+	flag.StringVar(&flagTallyURL, "tally-url", os.Getenv("TALLY_URL"), "Local Tally Prime XML HTTP URL (e.g. http://localhost:9000)")
+	flag.StringVar(&flagAPIKey, "api-key", os.Getenv("CONNECTOR_API_KEY"), "Connector Authentication API Key")
 	intervalSec := flag.Int("interval", 300, "Sync polling interval in seconds")
 	flag.Parse()
 
-	if cloudURL == "" {
-		cloudURL = "http://localhost:8080"
+	if flagCloudURL == "" {
+		flagCloudURL = "http://localhost:8080"
 	}
-	if tallyURL == "" {
-		tallyURL = "http://localhost:9000"
+	if flagTallyURL == "" {
+		flagTallyURL = "http://localhost:9000"
 	}
-	if apiKey == "" {
+	if flagAPIKey == "" {
 		log.Fatalf("FATAL: CONNECTOR_API_KEY environment variable or -api-key flag is required to run connector service.")
 	}
+
+	syncStateMu.Lock()
+	cloudURL = flagCloudURL
+	tallyURL = flagTallyURL
+	apiKey = flagAPIKey
 	pollInterval = time.Duration(*intervalSec) * time.Second
+	syncStateMu.Unlock()
 
 	svcConfig := &service.Config{
 		Name:        "TallyConnector",
@@ -606,14 +626,19 @@ func syncMaster(ctx context.Context, companyName, companyGUID string, mType stri
 		if err != nil {
 			return fmt.Errorf("failed to marshal ledgers json: %w", err)
 		}
+		if len(entries) == 0 {
+			log.Printf("[Sync Cycle]: No new ledger entries to sync for %s.", companyName)
+			return nil
+		}
 	case "group":
 		type tallyGroupXML struct {
-			GUID     string   `xml:"GUID"`
-			Name     string   `xml:"NAME"`
-			NameList []string `xml:"NAME.LIST>NAME"`
-			LangName []string `xml:"LANGUAGENAME.LIST>NAME.LIST>NAME"`
-			Parent   string   `xml:"PARENT"`
-			AlterID  int64    `xml:"ALTERID"`
+			GUID      string   `xml:"GUID"`
+			Name      string   `xml:"NAME"`
+			NameList  []string `xml:"NAME.LIST>NAME"`
+			LangName  []string `xml:"LANGUAGENAME.LIST>NAME.LIST>NAME"`
+			Parent    string   `xml:"PARENT"`
+			AlterID   int64    `xml:"ALTERID"`
+			IsRevenue string   `xml:"ISREVENUE"`
 		}
 		type envelope struct {
 			Groups []tallyGroupXML `xml:"BODY>DATA>COLLECTION>GROUP"`
@@ -636,11 +661,16 @@ func syncMaster(ctx context.Context, companyName, companyGUID string, mType stri
 				Name:      name,
 				Parent:    g.Parent,
 				AlterID:   g.AlterID,
+				IsRevenue: g.IsRevenue == "Yes" || g.IsRevenue == "1",
 			})
 		}
 		jsonBytes, err = json.Marshal(map[string]any{"groups": entries})
 		if err != nil {
 			return fmt.Errorf("failed to marshal groups json: %w", err)
+		}
+		if len(entries) == 0 {
+			log.Printf("[Sync Cycle]: No new group entries to sync for %s.", companyName)
+			return nil
 		}
 	case "stock_item":
 		type tallyStockItemXML struct {
@@ -653,6 +683,8 @@ func syncMaster(ctx context.Context, companyName, companyGUID string, mType stri
 			AlterID    int64    `xml:"ALTERID"`
 			OpeningBal string   `xml:"OPENINGBALANCE"`
 			OpeningVal string   `xml:"OPENINGVALUE"`
+			ClosingBal string   `xml:"CLOSINGBALANCE"`
+			ClosingVal string   `xml:"CLOSINGVALUE"`
 		}
 		type envelope struct {
 			StockItems []tallyStockItemXML `xml:"BODY>DATA>COLLECTION>STOCKITEM"`
@@ -678,6 +710,8 @@ func syncMaster(ctx context.Context, companyName, companyGUID string, mType stri
 				AlterID:        s.AlterID,
 				OpeningBalance: s.OpeningBal,
 				OpeningValue:   s.OpeningVal,
+				ClosingBalance: s.ClosingBal,
+				ClosingValue:   s.ClosingVal,
 				DataSource:     "tally",
 			})
 		}
@@ -685,11 +719,16 @@ func syncMaster(ctx context.Context, companyName, companyGUID string, mType stri
 		if err != nil {
 			return fmt.Errorf("failed to marshal stock_items json: %w", err)
 		}
+		if len(entries) == 0 {
+			log.Printf("[Sync Cycle]: No new stock_item entries to sync for %s.", companyName)
+			return nil
+		}
 	case "godown":
 		type tallyGodownXML struct {
-			GUID   string `xml:"GUID"`
-			Name   string `xml:"NAME"`
-			Parent string `xml:"PARENT"`
+			GUID    string `xml:"GUID"`
+			Name    string `xml:"NAME"`
+			Parent  string `xml:"PARENT"`
+			AlterID int64  `xml:"ALTERID"`
 		}
 		type envelope struct {
 			Godowns []tallyGodownXML `xml:"BODY>DATA>COLLECTION>GODOWN"`
@@ -704,11 +743,16 @@ func syncMaster(ctx context.Context, companyName, companyGUID string, mType stri
 				TallyGUID: g.GUID,
 				Name:      g.Name,
 				Parent:    g.Parent,
+				AlterID:   g.AlterID,
 			})
 		}
 		jsonBytes, err = json.Marshal(map[string]any{"godowns": entries})
 		if err != nil {
 			return fmt.Errorf("failed to marshal godowns json: %w", err)
+		}
+		if len(entries) == 0 {
+			log.Printf("[Sync Cycle]: No new godown entries to sync for %s.", companyName)
+			return nil
 		}
 	}
 

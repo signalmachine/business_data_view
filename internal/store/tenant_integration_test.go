@@ -20,7 +20,9 @@ func TestRLS_CrossTenantIsolation(t *testing.T) {
 	defer cleanup()
 
 	companyA := uuid.New()
+	_ = seedCompany(ctx, pool, companyA)
 	companyB := uuid.New()
+	_ = seedCompany(ctx, pool, companyB)
 
 	vchA := tallywire.VoucherEntry{
 		TallyGUID:     uuid.New().String(),

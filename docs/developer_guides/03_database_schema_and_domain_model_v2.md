@@ -43,6 +43,10 @@ migrations/
 ├── 0007_security_and_scoping.down.sql
 ├── 0008_fix_godown_tombstone_constraint.up.sql # Fix unique constraint for godown tombstones
 ├── 0008_fix_godown_tombstone_constraint.down.sql
+├── 0009_reporting_layer_fixes.up.sql        # Group hierarchy recursive anchor, ledgers_all base view MD5 UUIDs, reporting views
+├── 0009_reporting_layer_fixes.down.sql
+├── 0010_fix_analytics_postdated_filter.up.sql # Analytics compliance views postdated voucher exclusions
+├── 0010_fix_analytics_postdated_filter.down.sql
 └── embed.go                                 # //go:embed iofs wrapper
 ```
 

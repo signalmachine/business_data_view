@@ -71,6 +71,26 @@ func handleBalanceSheet(pool *pgxpool.Pool) http.HandlerFunc {
 	return handler.BalanceSheet(pool)
 }
 
+func handleDayBook(pool *pgxpool.Pool) http.HandlerFunc {
+	return handler.DayBook(pool)
+}
+
+func handleCashBankBooks(pool *pgxpool.Pool) http.HandlerFunc {
+	return handler.CashBankBooks(pool)
+}
+
+func handleSalesRegister(pool *pgxpool.Pool) http.HandlerFunc {
+	return handler.SalesRegister(pool)
+}
+
+func handlePurchaseRegister(pool *pgxpool.Pool) http.HandlerFunc {
+	return handler.PurchaseRegister(pool)
+}
+
+func handleLedgerVouchers(pool *pgxpool.Pool) http.HandlerFunc {
+	return handler.LedgerVouchers(pool)
+}
+
 func handleGetLedgers(pool *pgxpool.Pool) http.HandlerFunc {
 	return handler.GetLedgers(pool)
 }
@@ -87,8 +107,20 @@ func handleAnomalies(pool *pgxpool.Pool) http.HandlerFunc {
 	return handler.Anomalies(pool)
 }
 
+func handleStatutoryAudit(pool *pgxpool.Pool) http.HandlerFunc {
+	return handler.StatutoryAudit(pool)
+}
+
+func handlePatternAudits(pool *pgxpool.Pool) http.HandlerFunc {
+	return handler.PatternAudits(pool)
+}
+
 func handleAIDigest() http.HandlerFunc {
 	return handler.AIDigest()
+}
+
+func handleAIInsights(pool *pgxpool.Pool) http.HandlerFunc {
+	return handler.AIInsights(pool)
 }
 
 func handleAdminSyncRuns(pool *pgxpool.Pool) http.HandlerFunc {

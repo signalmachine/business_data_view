@@ -1,3 +1,4 @@
+// workflow: voucher-ingestion, tombstone-sweep
 package store
 
 import (
@@ -73,21 +74,21 @@ func IngestVoucher(ctx context.Context, db DBTX, companyID uuid.UUID, v tallywir
 	cmdTag, err := db.Exec(ctx, `
 		INSERT INTO tally.vouchers (
 			company_id, voucher_guid, data_source, metadata, alter_id, fiscal_year, voucher_number,
-			voucher_type, vch_date, party_ledger, party_ledger_guid, amount, narration, is_postdated, is_cancelled
+			voucher_type, vch_date, party_ledger, party_ledger_guid, amount, narration, is_optional, is_postdated, is_cancelled
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 		ON CONFLICT (company_id, voucher_guid) DO UPDATE
 		SET data_source = EXCLUDED.data_source, metadata = EXCLUDED.metadata, alter_id = EXCLUDED.alter_id, fiscal_year = EXCLUDED.fiscal_year,
 			voucher_number = EXCLUDED.voucher_number, voucher_type = EXCLUDED.voucher_type,
 			vch_date = EXCLUDED.vch_date, party_ledger = EXCLUDED.party_ledger,
 			party_ledger_guid = EXCLUDED.party_ledger_guid,
 			amount = EXCLUDED.amount, narration = EXCLUDED.narration,
-			is_postdated = EXCLUDED.is_postdated, is_cancelled = EXCLUDED.is_cancelled,
+			is_optional = EXCLUDED.is_optional, is_postdated = EXCLUDED.is_postdated, is_cancelled = EXCLUDED.is_cancelled,
 			pulled_at = now()
 		WHERE (EXCLUDED.data_source = 'tally' AND EXCLUDED.alter_id > tally.vouchers.alter_id)
 		   OR (EXCLUDED.data_source != 'tally')
 	`, companyID, voucherGUID, dataSource, metaBytes, v.AlterID, v.FiscalYear, v.VoucherNumber,
-		v.VoucherType, v.VchDate, v.PartyLedger, partyLedgerGUID, v.Amount, v.Narration, v.IsPostdated, v.IsCancelled)
+		v.VoucherType, v.VchDate, v.PartyLedger, partyLedgerGUID, v.Amount, v.Narration, v.IsOptional, v.IsPostdated, v.IsCancelled)
 	if err != nil {
 		return "", fmt.Errorf("failed to upsert voucher: %w", err)
 	}
@@ -399,13 +400,28 @@ func ReconcileTombstones(ctx context.Context, db DBTX, companyID uuid.UUID, reco
 		return 0, fmt.Errorf("failed to bulk update tombstoned %s records: %w", recordType, err)
 	}
 
-	for _, g := range toTombstone {
-		_, err = db.Exec(ctx, `
-			INSERT INTO tally.tombstone_log (company_id, fiscal_year, record_type, record_guid, sync_run_id)
-			VALUES ($1, $2, $3, $4, $5)
-		`, companyID, fiscalYear, recordType, g, runID)
-		if err != nil {
-			return 0, fmt.Errorf("failed to insert tombstone log: %w", err)
+	if runID <= 0 {
+		var newRunID int64
+		runToken := uuid.New().String()
+		err := db.QueryRow(ctx, `
+			INSERT INTO tally.sync_runs (run_token, company_id, run_type, started_at, finished_at, status)
+			VALUES ($1, $2, 'tombstone', now(), now(), 'committed')
+			RETURNING id
+		`, runToken, companyID).Scan(&newRunID)
+		if err == nil {
+			runID = newRunID
+		}
+	}
+
+	if recordType == "voucher" || recordType == "ledger" || recordType == "group" || recordType == "stock_item" {
+		for _, g := range toTombstone {
+			_, err = db.Exec(ctx, `
+				INSERT INTO tally.tombstone_log (company_id, fiscal_year, record_type, record_guid, sync_run_id)
+				VALUES ($1, $2, $3, $4, $5)
+			`, companyID, fiscalYear, recordType, g, runID)
+			if err != nil {
+				return 0, fmt.Errorf("failed to insert tombstone log: %w", err)
+			}
 		}
 	}
 

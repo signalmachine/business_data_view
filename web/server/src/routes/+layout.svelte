@@ -21,40 +21,57 @@
 
     const topNav: NavSection[] = [
         {
-            id: 'dashboard',
-            label: 'Dashboard',
+            id: 'home',
+            label: 'Home',
             items: [
-                { label: 'Executive Overview', path: '/dashboard/overview' },
-                { label: 'System Readiness', path: '/dashboard/readiness' }
+                { label: 'Dashboard', path: '/dashboard/overview', group: 'Overview' },
+                { label: 'System Readiness', path: '/dashboard/readiness', group: 'Overview' }
             ]
         },
         {
             id: 'reports',
             label: 'Reports',
             items: [
-                { label: 'Trial Balance', path: '/reports/trial-balance', group: 'Financial Statements' },
+                { label: 'Dashboard', path: '/reports/dashboard', group: 'Overview' },
+                { label: 'Trial Balance', path: '/reports/trial_balance', group: 'Financial Statements' },
                 { label: 'Profit & Loss', path: '/reports/pnl', group: 'Financial Statements' },
-                { label: 'Balance Sheet', path: '/reports/balance-sheet', group: 'Financial Statements' },
-                { label: 'Ledger Explorer', path: '/reports/ledgers', group: 'Books & Registers' },
-                { label: 'Vouchers', path: '/reports/vouchers', group: 'Books & Registers' }
+                { label: 'Balance Sheet', path: '/reports/balance_sheet', group: 'Financial Statements' },
+                { label: 'Day Book', path: '/reports/day_book', group: 'Registers & Books' },
+                { label: 'Cash & Bank Books', path: '/reports/cash_bank_books', group: 'Registers & Books' },
+                { label: 'Sales Register', path: '/reports/sales_register', group: 'Registers & Books' },
+                { label: 'Purchase Register', path: '/reports/purchase_register', group: 'Registers & Books' },
+                { label: 'Ledger Explorer', path: '/reports/ledgers', group: 'Ledgers & Vouchers' },
+                { label: 'Ledger Vouchers', path: '/reports/ledger_vouchers', group: 'Ledgers & Vouchers' },
+                { label: 'Vouchers List', path: '/reports/vouchers', group: 'Ledgers & Vouchers' }
             ]
         },
         {
-            id: 'audit',
-            label: 'Audit & AI',
+            id: 'analytics',
+            label: 'Analytics',
             items: [
-                { label: 'Anomaly Feed', path: '/audit/anomalies', group: 'Compliance' },
-                { label: 'GST / TDS Audit', path: '/audit/statutory', group: 'Compliance' },
-                { label: 'AI Executive Digest', path: '/audit/ai-digest', group: 'Intelligence' }
+                { label: 'Dashboard', path: '/analytics/dashboard', group: 'Overview' },
+                { label: 'Anomaly Feed', path: '/analytics/anomalies', group: 'Compliance' },
+                { label: 'GST & TDS Audit', path: '/analytics/statutory', group: 'Compliance' },
+                { label: 'Pattern Audits', path: '/analytics/patterns', group: 'Audits' }
+            ]
+        },
+        {
+            id: 'ai_agent',
+            label: 'AI Agent',
+            items: [
+                { label: 'Dashboard', path: '/ai_agent/dashboard', group: 'Overview' },
+                { label: 'AI Executive Digest', path: '/ai_agent/digest', group: 'Intelligence' },
+                { label: 'AI Risk Insights', path: '/ai_agent/insights', group: 'Intelligence' }
             ]
         },
         {
             id: 'admin',
             label: 'Admin',
             items: [
+                { label: 'Dashboard', path: '/admin/dashboard', group: 'Overview' },
                 { label: 'Company Access', path: '/admin/companies', group: 'Access Control' },
-                { label: 'Sync Health', path: '/admin/sync-runs', group: 'Monitoring' },
-                { label: 'System Logs', path: '/admin/system-logs', group: 'Monitoring' }
+                { label: 'Sync Runs', path: '/admin/sync_runs', group: 'Monitoring' },
+                { label: 'System Logs', path: '/admin/system_logs', group: 'Monitoring' }
             ]
         }
     ];
@@ -62,9 +79,10 @@
     let activeSection = $derived.by(() => {
         const path = $page.url.pathname;
         if (path.includes('/reports')) return 'reports';
-        if (path.includes('/audit')) return 'audit';
+        if (path.includes('/analytics')) return 'analytics';
+        if (path.includes('/ai_agent')) return 'ai_agent';
         if (path.includes('/admin')) return 'admin';
-        return 'dashboard';
+        return 'home';
     });
 
     let currentSectionItems = $derived(
